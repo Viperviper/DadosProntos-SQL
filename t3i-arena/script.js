@@ -36,6 +36,192 @@ const Session = {
   },
 };
 
+/* ---------------- i18n (pt padrão; es/en pra eventos internacionais) ----------------
+   O idioma do SHOW é escolhido no setup do telão e viaja no brand pra todo
+   mundo. Telas internas da equipe (setup, relatório, operador) ficam em
+   pt-BR. Bancos de perguntas são conteúdo da campanha: editor ou IA. */
+const LOCALES = {
+  pt: {
+    speech: "pt-BR",
+    joinTitle: "Entre com o código do telão", phCode: "CÓDIGO", phName: "Seu nome",
+    phEmail: "Seu e-mail", phPhone: "WhatsApp (opcional)",
+    lgpd: "Aceito receber novidades da marca por e-mail/WhatsApp. Dados tratados conforme a LGPD.",
+    joinBtn: "Entrar na arena 🎮", back: "← voltar",
+    errJoin: "Preencha o código de 4 letras e seu nome.",
+    errRoom: "Sala não encontrada. Confere o código no telão.",
+    inTitle: "Você está dentro!", inSub: "Olha pro telão, o show vai começar...",
+    reconnecting: "📶 Conexão instável, reconectando...", reconnected: "✅ Reconectado!",
+    kickTitle: "Sua participação foi encerrada", kickSub: "A produção encerrou sua sessão nesta sala.", kickBack: "Voltar ao início",
+    count: {
+      reflex: ["⚡", "Modo Reflexo!", "Toque SÓ quando a tela ficar verde"],
+      rate: ["⭐", "Avaliação!", "Dê sua nota pra experiência"],
+      vm: ["🔎", "Verdade ou Mito!", "Só duas opções, escolha bem"],
+      order: ["🔀", "Ordene!", "Toque nos itens na ordem certa"],
+      bet: ["🎲", "Aposta!", "Quanto você confia na sua última resposta?"],
+      dbl: ["✖2", "VALENDO DOBRO!", "A pergunta final vem aí..."],
+      quiz: ["🧠", "Prepara!", "A pergunta vem aí..."],
+    },
+    answer: "Responda!", vote: "🗳 Vote!", dblPlay: "✖2 Valendo DOBRO!", lookUp: "Olha o telão!",
+    sent: "Enviado!", sentSub: "Quanto mais rápido, mais pontos. Olha o telão.",
+    rateQ: (m) => `O que você achou da experiência ${m}?`, rateHint: "toque na quantidade de estrelas · +50 pts",
+    rateOk: "Valeu!", rateOkSub: "Sua nota entrou no telão.",
+    betQ: "Quanto você aposta que acerta a pergunta final?", betAmts: ["Sem aposta", "100 pontos", "300 pontos", "500 pontos"],
+    betRule: "Acertou: ganha a aposta. Errou: perde os pontos.",
+    betOk: "Aposta registrada!", betOkSub: "Valendo na pergunta final. Confia!",
+    betOnTable: (n) => `${n} pontos na mesa`, betResolve: "Tudo se resolve na pergunta final!",
+    noBet: "Sem aposta", noBetSub: "Jogando de boa na pergunta final.",
+    orderTap: "🔀 Toque nos itens na ordem certa", undo: "↩ desfazer",
+    orderSent: "Sequência enviada!", orderSentSub: "Olha o telão pra conferir a ordem certa.",
+    orderPerfect: "Sequência perfeita!", orderHits: (h) => `${h} de 4 na posição certa`,
+    waitGreen: "espera o verde...", tapNow: "TOQUE AGORA! ⚡", tooEarly: "😬 cedo demais! -100",
+    timeUp: "Tempo esgotado", nextUp: "Prepara pra próxima!",
+    missed: "Não deu dessa vez", goNext: "Bora na próxima!", early: "Cedo demais!",
+    youAre: (p) => `Você está em ${p}º`, place: (p) => `${p}º lugar`, pts: "pts", points: "pontos",
+    canTurn: "dá pra virar!", ptsIn: "Pontos garantidos!", crowdDecided: "A plateia decidiu!",
+    crowdRate: (v) => `Nota do público: ${v}`, podiumSoon: "Prepara pro pódio!",
+    playedLive: "Joguei ao vivo!", shareHint: "📸 Printa e posta no story!",
+    right: ["Mandou bem demais!", "É disso que a gente gosta!", "Craque!"],
+    wrong: ["Essa passou perto!", "Respira e vem na próxima!", "Quase!"],
+    rounds: { quiz: "🧠 Quiz", reflex: "⚡ Reflexo", poll: "🗳 Votação", rate: "⭐ Avaliação", vm: "🔎 Verdade ou Mito", order: "🔀 Ordene", bet: "🎲 Aposta" },
+    hostCode: "Digite o código no celular", hostScan: "ou escaneie e entre direto 📱",
+    hostWaiting: "Aguardando jogadores...", hostOpen: "Arena aberta",
+    hostStart: (n) => `Começar o show · ${n} jogador${n === 1 ? "" : "es"} 🚀`,
+    hostReady: "prepara!", hostDbl: "VALENDO DOBRO ✖2", hostAnswered: "responderam", hostSentN: "enviaram",
+    hostWaitGreen: "ESPERA O VERDE...", hostTapNow: "AGORA! TOQUE! ⚡", hostEarlyWarn: "Quem tocar antes do verde perde pontos 👀",
+    hostRateT: "De 1 a 5 estrelas, o que você achou?", hostRateSub: "Vote no celular", hostRated: "avaliaram",
+    hostBetT: "Quanto você aposta que acerta a pergunta final?", hostBetSub: "Acertou: ganha a aposta. Errou: perde os pontos. Escolha no celular", hostBets: "apostas",
+    hostOrderNote: "Monte a sequência certa no celular 📱",
+    hostResult: "Resultado", hostResultDbl: "Resultado · valeu DOBRO ✖2", hostPoll: "🗳 A plateia decidiu",
+    hostRank: "🏆 Ranking", hostFast: "⚡ Reflexo · os mais rápidos", hostNoTap: "Ninguém tocou a tempo 😅",
+    hostRateBig: "⭐ Nota da experiência", hostRateN: (n) => `${n} avaliações do público, ao vivo`,
+    hostBetsClosed: "🎲 Apostas fechadas", hostBetsInfo: (nB) => `pontos em jogo · ${nB} jogador${nB === 1 ? "" : "es"} apostaram · tudo se resolve na pergunta final!`,
+    hostOrderWas: "🔀 A ordem certa era", hostOrderPerfect: (p, n) => `${p} de ${n} jogador${n === 1 ? "" : "es"} acertaram a sequência completa (+300 de bônus)`,
+    hostPollFoot: "Pesquisa ao vivo com o público · 100 pts de participação 🙌",
+    hostEnd: "Fim de jogo", hostChampions: "Campeões",
+  },
+  es: {
+    speech: "es-ES",
+    joinTitle: "Ingresa el código de la pantalla", phCode: "CÓDIGO", phName: "Tu nombre",
+    phEmail: "Tu correo", phPhone: "WhatsApp (opcional)",
+    lgpd: "Acepto recibir novedades de la marca por correo/WhatsApp. Datos tratados según la ley de protección de datos.",
+    joinBtn: "Entrar a la arena 🎮", back: "← volver",
+    errJoin: "Completa el código de 4 letras y tu nombre.",
+    errRoom: "Sala no encontrada. Revisa el código en la pantalla.",
+    inTitle: "¡Estás dentro!", inSub: "Mira la pantalla, el show ya empieza...",
+    reconnecting: "📶 Conexión inestable, reconectando...", reconnected: "✅ ¡Reconectado!",
+    kickTitle: "Tu participación terminó", kickSub: "La producción cerró tu sesión en esta sala.", kickBack: "Volver al inicio",
+    count: {
+      reflex: ["⚡", "¡Modo Reflejos!", "Toca SOLO cuando la pantalla esté verde"],
+      rate: ["⭐", "¡Evaluación!", "Califica la experiencia"],
+      vm: ["🔎", "¡Verdad o Mito!", "Solo dos opciones, elige bien"],
+      order: ["🔀", "¡Ordena!", "Toca los ítems en el orden correcto"],
+      bet: ["🎲", "¡Apuesta!", "¿Cuánto confías en tu última respuesta?"],
+      dbl: ["✖2", "¡VALE DOBLE!", "Llega la pregunta final..."],
+      quiz: ["🧠", "¡Prepárate!", "Ahí viene la pregunta..."],
+    },
+    answer: "¡Responde!", vote: "🗳 ¡Vota!", dblPlay: "✖2 ¡Vale DOBLE!", lookUp: "¡Mira la pantalla!",
+    sent: "¡Enviado!", sentSub: "Cuanto más rápido, más puntos. Mira la pantalla.",
+    rateQ: (m) => `¿Qué te pareció la experiencia ${m}?`, rateHint: "toca la cantidad de estrellas · +50 pts",
+    rateOk: "¡Gracias!", rateOkSub: "Tu nota ya está en la pantalla.",
+    betQ: "¿Cuánto apuestas a que aciertas la pregunta final?", betAmts: ["Sin apuesta", "100 puntos", "300 puntos", "500 puntos"],
+    betRule: "Aciertas: ganas la apuesta. Fallas: la pierdes.",
+    betOk: "¡Apuesta registrada!", betOkSub: "Vale en la pregunta final. ¡Confía!",
+    betOnTable: (n) => `${n} puntos en la mesa`, betResolve: "¡Todo se define en la pregunta final!",
+    noBet: "Sin apuesta", noBetSub: "Jugando tranquilo la pregunta final.",
+    orderTap: "🔀 Toca los ítems en el orden correcto", undo: "↩ deshacer",
+    orderSent: "¡Secuencia enviada!", orderSentSub: "Mira la pantalla para ver el orden correcto.",
+    orderPerfect: "¡Secuencia perfecta!", orderHits: (h) => `${h} de 4 en la posición correcta`,
+    waitGreen: "espera el verde...", tapNow: "¡TOCA AHORA! ⚡", tooEarly: "😬 ¡muy pronto! -100",
+    timeUp: "Se acabó el tiempo", nextUp: "¡Prepárate para la próxima!",
+    missed: "Esta vez no fue", goNext: "¡Vamos por la próxima!", early: "¡Muy pronto!",
+    youAre: (p) => `Vas en el puesto ${p}`, place: (p) => `Puesto ${p}`, pts: "pts", points: "puntos",
+    canTurn: "¡se puede remontar!", ptsIn: "¡Puntos asegurados!", crowdDecided: "¡El público decidió!",
+    crowdRate: (v) => `Nota del público: ${v}`, podiumSoon: "¡Prepárate para el podio!",
+    playedLive: "¡Jugué en vivo!", shareHint: "📸 ¡Captura y comparte en tu story!",
+    right: ["¡Muy bien!", "¡Eso nos gusta!", "¡Crack!"],
+    wrong: ["¡Estuvo cerca!", "¡Respira y vamos de nuevo!", "¡Casi!"],
+    rounds: { quiz: "🧠 Quiz", reflex: "⚡ Reflejos", poll: "🗳 Votación", rate: "⭐ Evaluación", vm: "🔎 Verdad o Mito", order: "🔀 Ordena", bet: "🎲 Apuesta" },
+    hostCode: "Ingresa el código en tu celular", hostScan: "o escanea y entra directo 📱",
+    hostWaiting: "Esperando jugadores...", hostOpen: "Arena abierta",
+    hostStart: (n) => `Empezar el show · ${n} jugador${n === 1 ? "" : "es"} 🚀`,
+    hostReady: "¡prepárate!", hostDbl: "VALE DOBLE ✖2", hostAnswered: "respondieron", hostSentN: "enviaron",
+    hostWaitGreen: "ESPERA EL VERDE...", hostTapNow: "¡AHORA! ¡TOCA! ⚡", hostEarlyWarn: "Quien toca antes del verde pierde puntos 👀",
+    hostRateT: "De 1 a 5 estrellas, ¿qué te pareció?", hostRateSub: "Vota en tu celular", hostRated: "evaluaron",
+    hostBetT: "¿Cuánto apuestas a que aciertas la pregunta final?", hostBetSub: "Aciertas: ganas la apuesta. Fallas: la pierdes. Elige en tu celular", hostBets: "apuestas",
+    hostOrderNote: "Arma la secuencia correcta en tu celular 📱",
+    hostResult: "Resultado", hostResultDbl: "Resultado · valió DOBLE ✖2", hostPoll: "🗳 El público decidió",
+    hostRank: "🏆 Ranking", hostFast: "⚡ Reflejos · los más rápidos", hostNoTap: "Nadie tocó a tiempo 😅",
+    hostRateBig: "⭐ Nota de la experiencia", hostRateN: (n) => `${n} evaluaciones del público, en vivo`,
+    hostBetsClosed: "🎲 Apuestas cerradas", hostBetsInfo: (nB) => `puntos en juego · ${nB} jugador${nB === 1 ? "" : "es"} apostaron · ¡todo se define en la pregunta final!`,
+    hostOrderWas: "🔀 El orden correcto era", hostOrderPerfect: (p, n) => `${p} de ${n} jugador${n === 1 ? "" : "es"} acertaron la secuencia completa (+300 de bono)`,
+    hostPollFoot: "Encuesta en vivo con el público · 100 pts por participar 🙌",
+    hostEnd: "Fin del juego", hostChampions: "Campeones",
+  },
+  en: {
+    speech: "en-US",
+    joinTitle: "Enter the code on the big screen", phCode: "CODE", phName: "Your name",
+    phEmail: "Your email", phPhone: "WhatsApp (optional)",
+    lgpd: "I agree to receive brand news by email/WhatsApp. Data handled under privacy law.",
+    joinBtn: "Join the arena 🎮", back: "← back",
+    errJoin: "Fill in the 4-letter code and your name.",
+    errRoom: "Room not found. Check the code on the big screen.",
+    inTitle: "You are in!", inSub: "Watch the big screen, the show is about to start...",
+    reconnecting: "📶 Unstable connection, reconnecting...", reconnected: "✅ Reconnected!",
+    kickTitle: "Your session has ended", kickSub: "The production team closed your session in this room.", kickBack: "Back to start",
+    count: {
+      reflex: ["⚡", "Reflex mode!", "Tap ONLY when the screen turns green"],
+      rate: ["⭐", "Rate it!", "Give the experience your score"],
+      vm: ["🔎", "True or Myth!", "Only two options, choose wisely"],
+      order: ["🔀", "Sort it!", "Tap the items in the right order"],
+      bet: ["🎲", "Place your bet!", "How much do you trust your final answer?"],
+      dbl: ["✖2", "DOUBLE POINTS!", "The final question is coming..."],
+      quiz: ["🧠", "Get ready!", "The question is coming..."],
+    },
+    answer: "Answer!", vote: "🗳 Vote!", dblPlay: "✖2 DOUBLE points!", lookUp: "Watch the big screen!",
+    sent: "Sent!", sentSub: "The faster you are, the more points. Watch the big screen.",
+    rateQ: (m) => `How was the ${m} experience?`, rateHint: "tap the number of stars · +50 pts",
+    rateOk: "Thanks!", rateOkSub: "Your score is on the big screen.",
+    betQ: "How much do you bet you will get the final question right?", betAmts: ["No bet", "100 points", "300 points", "500 points"],
+    betRule: "Right answer: win the bet. Wrong: lose it.",
+    betOk: "Bet placed!", betOkSub: "It counts on the final question. Trust yourself!",
+    betOnTable: (n) => `${n} points on the table`, betResolve: "It all comes down to the final question!",
+    noBet: "No bet", noBetSub: "Playing it safe on the final question.",
+    orderTap: "🔀 Tap the items in the right order", undo: "↩ undo",
+    orderSent: "Sequence sent!", orderSentSub: "Watch the big screen for the right order.",
+    orderPerfect: "Perfect sequence!", orderHits: (h) => `${h} of 4 in the right spot`,
+    waitGreen: "wait for green...", tapNow: "TAP NOW! ⚡", tooEarly: "😬 too early! -100",
+    timeUp: "Time is up", nextUp: "Get ready for the next one!",
+    missed: "Not this time", goNext: "Go get the next one!", early: "Too early!",
+    youAre: (p) => `You are in ${p}${p === 1 ? "st" : p === 2 ? "nd" : p === 3 ? "rd" : "th"} place`, place: (p) => `${p}${p === 1 ? "st" : p === 2 ? "nd" : p === 3 ? "rd" : "th"} place`, pts: "pts", points: "points",
+    canTurn: "you can still turn it around!", ptsIn: "Points secured!", crowdDecided: "The crowd has decided!",
+    crowdRate: (v) => `Crowd score: ${v}`, podiumSoon: "Get ready for the podium!",
+    playedLive: "I played live!", shareHint: "📸 Screenshot it and post to your story!",
+    right: ["Nailed it!", "That is what we like!", "Champion!"],
+    wrong: ["So close!", "Breathe and come back!", "Almost!"],
+    rounds: { quiz: "🧠 Quiz", reflex: "⚡ Reflex", poll: "🗳 Crowd vote", rate: "⭐ Rating", vm: "🔎 True or Myth", order: "🔀 Sort it", bet: "🎲 Bet" },
+    hostCode: "Type the code on your phone", hostScan: "or scan and join right away 📱",
+    hostWaiting: "Waiting for players...", hostOpen: "Arena open",
+    hostStart: (n) => `Start the show · ${n} player${n === 1 ? "" : "s"} 🚀`,
+    hostReady: "get ready!", hostDbl: "DOUBLE POINTS ✖2", hostAnswered: "answered", hostSentN: "sent",
+    hostWaitGreen: "WAIT FOR GREEN...", hostTapNow: "NOW! TAP! ⚡", hostEarlyWarn: "Tap before green and you lose points 👀",
+    hostRateT: "From 1 to 5 stars, how was it?", hostRateSub: "Vote on your phone", hostRated: "rated",
+    hostBetT: "How much do you bet you will get the final question right?", hostBetSub: "Right: win the bet. Wrong: lose it. Choose on your phone", hostBets: "bets",
+    hostOrderNote: "Build the right sequence on your phone 📱",
+    hostResult: "Results", hostResultDbl: "Results · DOUBLE points ✖2", hostPoll: "🗳 The crowd has decided",
+    hostRank: "🏆 Leaderboard", hostFast: "⚡ Reflex · fastest fingers", hostNoTap: "Nobody tapped in time 😅",
+    hostRateBig: "⭐ Experience score", hostRateN: (n) => `${n} live ratings from the crowd`,
+    hostBetsClosed: "🎲 Bets are closed", hostBetsInfo: (nB) => `points at stake · ${nB} player${nB === 1 ? "" : "s"} placed bets · it all comes down to the final question!`,
+    hostOrderWas: "🔀 The right order was", hostOrderPerfect: (p, n) => `${p} of ${n} player${n === 1 ? "" : "s"} got the full sequence (+300 bonus)`,
+    hostPollFoot: "Live crowd poll · 100 pts for taking part 🙌",
+    hostEnd: "Game over", hostChampions: "Champions",
+  },
+};
+const pickLang = (x) => (LOCALES[x] ? x : null);
+let LANG = pickLang((new URLSearchParams(location.search).get("lang") || "").toLowerCase())
+  || pickLang((navigator.language || "").slice(0, 2).toLowerCase()) || "pt";
+const L = () => LOCALES[LANG];
+const setLang = (l) => { if (LOCALES[l]) LANG = l; };
+
 /* ---------------- tema dinâmico (cores da marca em CSS vars) ---------------- */
 function hexToRgb(hex) {
   const h = hex.replace("#", "");
@@ -126,9 +312,11 @@ function speak(text, rate) {
   if (!VoiceSt.enabled || !text) return;
   try {
     const u = new SpeechSynthesisUtterance(text);
-    u.lang = "pt-BR"; u.rate = rate || 1.05; u.pitch = 1.02;
+    const langTag = L().speech;
+    u.lang = langTag; u.rate = rate || 1.05; u.pitch = 1.02;
     const vs = window.speechSynthesis.getVoices();
-    const v = vs.find((x) => x.lang && x.lang.toLowerCase().startsWith("pt-b")) || vs.find((x) => x.lang && x.lang.toLowerCase().startsWith("pt"));
+    const v = vs.find((x) => x.lang && x.lang.toLowerCase().startsWith(langTag.toLowerCase().slice(0, 4)))
+      || vs.find((x) => x.lang && x.lang.toLowerCase().startsWith(langTag.slice(0, 2).toLowerCase()));
     if (v) u.voice = v;
     window.speechSynthesis.cancel();
     window.speechSynthesis.speak(u);
@@ -308,6 +496,36 @@ const BANKS = {
 };
 
 function locutorPack(marca, showName) {
+  if (LANG === "es") {
+    return {
+      abertura: `¡Señoras y señores, bienvenidos a ${showName}! ¡Tomen el celular, ingresen el código de la pantalla y preparen el dedo!`,
+      rodadas: [`¡Vale! ¡Demuestra que conoces el universo ${marca}!`, "¡Atención, llega la próxima ronda!", "¡El juego está que arde, vamos!"],
+      reflexo: "¡Atención! ¡Toca solo cuando la pantalla esté verde!",
+      vm: "¿Verdad o mito? ¡Piensa rápido y responde en tu celular!",
+      ordene: "¡Ahora toca ordenar! ¡Arma la secuencia correcta en tu celular!",
+      aposta: "¡Hora de apostar! ¿Cuánto confías en tu respuesta final?",
+      dobro: "¡Ronda final con puntos dobles! ¡Todo puede cambiar!",
+      rate: "¡Última ronda! ¡Califica la experiencia con estrellas en tu celular!",
+      podio: `Llegó la hora de la verdad en ${showName}. ¡Redoble de tambores!`,
+      campeao: (nome) => `¡Y el gran campeón es... ${nome}!`,
+      nota: (avg) => `¡La experiencia recibió una nota de ${avg}!`,
+    };
+  }
+  if (LANG === "en") {
+    return {
+      abertura: `Ladies and gentlemen, welcome to ${showName}! Grab your phone, enter the code on the big screen and get your finger ready!`,
+      rodadas: [`Game on! Show us you know the ${marca} universe!`, "Heads up, next round coming!", "The game is on fire, let's go!"],
+      reflexo: "Attention! Tap only when the screen turns green!",
+      vm: "True or myth? Think fast and answer on your phone!",
+      ordene: "Time to sort! Build the right sequence on your phone!",
+      aposta: "Time to bet! How much do you trust your final answer?",
+      dobro: "Final round with double points! Everything can change!",
+      rate: "Last round! Rate the experience with stars on your phone!",
+      podio: `The moment of truth at ${showName}. Drum roll!`,
+      campeao: (nome) => `And the champion is... ${nome}!`,
+      nota: (avg) => `The experience scored ${avg}!`,
+    };
+  }
   return {
     abertura: `Senhoras e senhores, sejam bem-vindos ao ${showName}! Peguem o celular, entrem com o código do telão e preparem o dedo!`,
     rodadas: [
@@ -322,6 +540,8 @@ function locutorPack(marca, showName) {
     dobro: "Rodada final valendo o dobro de pontos! Tudo pode mudar!",
     rate: "Última rodada! Avalie a experiência com estrelas no seu celular!",
     podio: `Chegou a hora da verdade no ${showName}. Rufem os tambores!`,
+    campeao: (nome) => `E o grande campeão é... ${nome}!`,
+    nota: (avg) => `A experiência ganhou nota ${String(avg).replace(".", " ponto ")}!`,
   };
 }
 
@@ -335,10 +555,6 @@ const ORDER_BANK = () => [
   { p: "Monte a jornada perfeita do público no evento:", items: ["Ver de longe e se aproximar", "Entrar na experiência", "Participar e pontuar", "Postar e comentar depois"] },
 ];
 const BET_AMOUNTS = [0, 100, 300, 500];
-const ROUND_LABEL = { quiz: "🧠 Quiz", reflex: "⚡ Reflexo", poll: "🗳 Votação", rate: "⭐ Avaliação", vm: "🔎 Verdade ou Mito", order: "🔀 Ordene", bet: "🎲 Aposta" };
-const FRASES_CERTO = ["Mandou bem demais!", "É disso que a gente gosta!", "Craque!"];
-const FRASES_ERRADO = ["Essa passou perto!", "Respira e vem na próxima!", "Quase!"];
-
 /* ---------------- geração de perguntas por IA (via proxy, com fallback) ---------------- */
 async function aiQuestions(marca, tema, n) {
   /* o endpoint é um proxy do cliente: a API key mora no servidor dele,
@@ -349,7 +565,7 @@ async function aiQuestions(marca, tema, n) {
     const res = await fetch(CFG.AI_PROXY_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ marca, tema, n }),
+      body: JSON.stringify({ marca, tema, n, lang: LANG }),
       signal: ctrl.signal,
     });
     if (!res.ok) throw new Error("proxy " + res.status);
@@ -616,6 +832,12 @@ const Host = {
             <select class="inp" id="banco">${bankOpts}</select>
             <select class="inp" id="nq"><option value="3">3 perguntas</option><option value="5" selected>5 perguntas</option><option value="6">6 perguntas</option></select>
           </div>
+          <select class="inp" id="lang">
+            <option value="pt" ${LANG === "pt" ? "selected" : ""}>Show em português</option>
+            <option value="es" ${LANG === "es" ? "selected" : ""}>Show en español</option>
+            <option value="en" ${LANG === "en" ? "selected" : ""}>Show in English</option>
+          </select>
+          <p style="color:var(--muted);font-size:12.5px">O idioma vale pro telão, pros celulares e pro locutor. Os bancos de perguntas são em português: pra outros idiomas, edite as perguntas ou gere com IA.</p>
           <div class="row">
             <button class="toggle on" id="tg-reflex"><span class="em">⚡</span> Reflexo ✓</button>
             <button class="toggle on" id="tg-poll"><span class="em">🗳</span> Votação ✓</button>
@@ -729,13 +951,14 @@ const Host = {
     bindToggle("#tg-bet", "bet", "🎲", "Aposta");
     qs("#go").onclick = () => {
       ac();
+      setLang(qs("#lang").value);
       const marca = marcaEl.value.trim();
       const nq = +qs("#nq").value;
       const bank = BANKS[qs("#banco").value];
       const showName = `Arena ${marca}`;
       this.cfgBrand = {
         marca, c1: qs("#cor1").value, c2: qs("#cor2").value,
-        logoUrl: st.logoData || qs("#logo").value.trim(), showName,
+        logoUrl: st.logoData || qs("#logo").value.trim(), showName, lang: LANG,
         slogan: qs("#slogan").value.trim() || `A experiência ${marca} que faz o público parar, participar e lembrar.`,
       };
       this.content = { locutor: locutorPack(marca, showName) };
@@ -951,7 +1174,7 @@ const Host = {
         phase: this.phase, ri: this.ri, total: this.roteiro.length,
         roundType: r ? r.type : "quiz", q: r && r.q ? r.q : null, double: !!(r && r.double),
         endsAt: this.endsAt, goAt: this.goAt, hostNow: Date.now(),
-        brand: { marca: this.cfgBrand.marca, c1: this.cfgBrand.c1, c2: this.cfgBrand.c2, showName: this.cfgBrand.showName },
+        brand: { marca: this.cfgBrand.marca, c1: this.cfgBrand.c1, c2: this.cfgBrand.c2, showName: this.cfgBrand.showName, lang: this.cfgBrand.lang },
         reveal: this.reveal,
       },
     });
@@ -1058,7 +1281,7 @@ const Host = {
     if (r.type === "reflex") {
       this.timers.go = setTimeout(() => {
         const el = qs("#reflex-screen");
-        if (el) { el.classList.remove("wait"); el.classList.add("go"); qs("#reflex-title").textContent = "AGORA! TOQUE! ⚡"; SFX.go(); }
+        if (el) { el.classList.remove("wait"); el.classList.add("go"); qs("#reflex-title").textContent = L().hostTapNow; SFX.go(); }
       }, Math.max(0, this.goAt - Date.now()));
     }
   },
@@ -1151,7 +1374,7 @@ const Host = {
       rv = { ...rv, avg, n };
       Object.assign(stat, { avg, n });
       SFX.stars();
-      speak(`A experiência ganhou nota ${String(avg).replace(".", " ponto ")}!`);
+      speak(this.content.locutor.nota(avg));
     }
     this.stats.rounds.push(stat);
     rv.leaderboard = this.leaderboard();
@@ -1167,7 +1390,7 @@ const Host = {
     if (!this._saved) { this._saved = true; ShowStore.save(this.buildReport()); }
     speak(this.content.locutor.podio);
     const top = this.reveal.leaderboard;
-    if (top[0]) this.timers.champ = setTimeout(() => speak(`E o grande campeão é... ${top[0].name}!`), 4400);
+    if (top[0]) this.timers.champ = setTimeout(() => speak(this.content.locutor.campeao(top[0].name)), 4400);
     this.pushState(); this.render();
   },
   skip() { this.endsAt = Date.now() - 1; },
@@ -1181,7 +1404,7 @@ const Host = {
   /* ---------- renderização ---------- */
   topbarHtml() {
     const r = this.roteiro[this.ri];
-    const lbl = !r ? "" : ROUND_LABEL[r.type] || r.type;
+    const lbl = !r ? "" : L().rounds[r.type] || r.type;
     return `
       <div class="topbar">
         <span class="brand sg">T<em>3</em>i <span style="font-weight:500;color:var(--muted)">ARENA</span>
@@ -1220,8 +1443,8 @@ const Host = {
     const r = this.roteiro[this.ri];
     let inner = "";
     if (this.phase === "count") {
-      const lbl = (ROUND_LABEL[r.type] || r.type) + (r.double ? " · VALENDO DOBRO ✖2" : "");
-      inner = `<div class="count"><span class="pill hot">${lbl} · prepara!</span><div class="num grad-text sg anim-zoom" id="cnum">3</div></div>`;
+      const lbl = (L().rounds[r.type] || r.type) + (r.double ? " · " + L().hostDbl : "");
+      inner = `<div class="count"><span class="pill hot">${lbl} · ${L().hostReady}</span><div class="num grad-text sg anim-zoom" id="cnum">3</div></div>`;
     } else if (this.phase === "play") inner = this.playHtml(r);
     else if (this.phase === "reveal") inner = this.revealHtml(r);
     else if (this.phase === "podium") inner = this.podiumHtml();
@@ -1256,27 +1479,27 @@ const Host = {
       <div class="stage"><div class="stage-inner lobby">
         <div class="logo-row">
           ${b.logoUrl ? `<img class="logo-img" src="${esc(b.logoUrl)}" alt="">` : `<span class="mono">${monogram(b.marca)}</span>`}
-          <span class="pill">Arena aberta</span>
+          <span class="pill">${L().hostOpen}</span>
         </div>
         <h1 class="grad-text">${esc(b.showName)}</h1>
         <p class="slogan">${esc(b.slogan)}</p>
         <div class="join-row">
           <div>
-            <p class="hint">Digite o código no celular</p>
+            <p class="hint">${L().hostCode}</p>
             <div class="code">${this.code.split("").map((c, i) => `<span class="anim-pop" style="animation-delay:${i * 0.08}s">${c}</span>`).join("")}</div>
           </div>
           <div style="display:flex;flex-direction:column;align-items:center">
             <div class="qr" id="qr"></div>
-            <span class="qr-hint">ou escaneie e entre direto 📱</span>
+            <span class="qr-hint">${L().hostScan}</span>
           </div>
         </div>
         <div class="players" id="players"></div>
-        <button class="btn btn-primary" id="start" ${roster.length ? "" : "disabled"}>Começar o show · ${roster.length} jogador${roster.length === 1 ? "" : "es"} 🚀</button>
+        <button class="btn btn-primary" id="start" ${roster.length ? "" : "disabled"}>${L().hostStart(roster.length)}</button>
       </div></div>`;
     this.bindTopbar();
     qs("#players").innerHTML = roster.length
       ? roster.map((p) => `<span class="chip">${p.avatar} ${esc(p.name)}</span>`).join("")
-      : `<span style="color:var(--muted);font-size:15px">Aguardando jogadores...</span>`;
+      : `<span style="color:var(--muted);font-size:15px">${L().hostWaiting}</span>`;
     qs("#start").onclick = () => { ac(); this.start(); };
     try {
       if (window.QRCode) new window.QRCode(qs("#qr"), { text: location.href, width: 132, height: 132, colorDark: "#0D0E12", colorLight: "#FFFFFF" });
@@ -1288,45 +1511,45 @@ const Host = {
     if (r.type === "reflex") {
       const go = Date.now() >= this.goAt;
       return `<div class="reflex ${go ? "go" : "wait"}" id="reflex-screen">
-        <h1 class="sg" id="reflex-title">${go ? "AGORA! TOQUE! ⚡" : "ESPERA O VERDE..."}</h1>
-        <p id="reflex-sub">Quem tocar antes do verde perde pontos 👀</p></div>`;
+        <h1 class="sg" id="reflex-title">${go ? L().hostTapNow : L().hostWaitGreen}</h1>
+        <p id="reflex-sub">${L().hostEarlyWarn}</p></div>`;
     }
     if (r.type === "rate") {
       return `<div style="max-width:760px;margin:0 auto">
-        <span class="pill hot">⭐ Avaliação da experiência</span>
-        <h1 class="sg" style="font-size:clamp(28px,4.5vw,54px);margin:22px 0 14px;line-height:1.15">De 1 a 5 estrelas, o que você achou?</h1>
+        <span class="pill hot">${L().rounds.rate}</span>
+        <h1 class="sg" style="font-size:clamp(28px,4.5vw,54px);margin:22px 0 14px;line-height:1.15">${L().hostRateT}</h1>
         <div style="font-size:clamp(40px,7vw,70px);letter-spacing:8px;margin-bottom:20px">⭐⭐⭐⭐⭐</div>
-        <p style="color:var(--muted);font-size:16px">Vote no celular · <span id="anscount">0</span> avaliaram</p>
+        <p style="color:var(--muted);font-size:16px">${L().hostRateSub} · <span id="anscount">0</span> ${L().hostRated}</p>
         <div class="timer" style="max-width:460px;margin:22px auto 0"><i id="tbar" style="width:100%"></i></div></div>`;
     }
     if (r.type === "bet") {
       return `<div style="max-width:760px;margin:0 auto">
-        <span class="pill hot">🎲 Rodada de aposta</span>
-        <h1 class="sg" style="font-size:clamp(28px,4.5vw,54px);margin:22px 0 14px;line-height:1.15">Quanto você aposta que acerta a pergunta final?</h1>
-        <p style="color:var(--muted);font-size:16px">Acertou: ganha a aposta. Errou: perde os pontos. Escolha no celular · <span id="anscount">0</span> apostas</p>
+        <span class="pill hot">${L().rounds.bet}</span>
+        <h1 class="sg" style="font-size:clamp(28px,4.5vw,54px);margin:22px 0 14px;line-height:1.15">${L().hostBetT}</h1>
+        <p style="color:var(--muted);font-size:16px">${L().hostBetSub} · <span id="anscount">0</span> ${L().hostBets}</p>
         <div class="timer" style="max-width:460px;margin:22px auto 0"><i id="tbar" style="width:100%"></i></div></div>`;
     }
     if (r.type === "order") {
       const disp = r.q.disp || [0, 1, 2, 3];
       return `<div class="qhost">
         <div class="meta">
-          <span class="pill">🔀 Ordene</span>
-          <span class="pill hot"><span id="anscount">0</span> / ${this.roster().length} enviaram</span>
+          <span class="pill">${L().rounds.order}</span>
+          <span class="pill hot"><span id="anscount">0</span> / ${this.roster().length} ${L().hostSentN}</span>
         </div>
         <div class="timer" id="timerwrap"><i id="tbar" style="width:100%"></i></div>
         <h1>${esc(r.q.p)}</h1>
         <div class="optgrid">
           ${disp.map((di, i) => `<div class="opt opt-${i % 4}" style="animation-delay:${i * 0.07}s"><span class="shape">${OPT[i % 4].shape}</span><span class="txt">${esc(r.q.items[di])}</span></div>`).join("")}
         </div>
-        <p style="text-align:center;color:var(--muted);margin-top:18px">Monte a sequência certa no celular 📱</p></div>`;
+        <p style="text-align:center;color:var(--muted);margin-top:18px">${L().hostOrderNote}</p></div>`;
     }
     const total = this.roteiro.filter((x) => x.type === "quiz").length;
     const qn = this.roteiro.slice(0, this.ri + 1).filter((x) => x.type === "quiz").length;
-    const pill = r.type === "poll" ? "🗳 Votação da plateia" : r.type === "vm" ? "🔎 Verdade ou Mito" : `Pergunta ${qn} / ${total}${r.double ? " · ✖2 VALENDO DOBRO" : ""}`;
+    const pill = r.type === "poll" ? L().rounds.poll : r.type === "vm" ? L().rounds.vm : `${qn} / ${total}${r.double ? " · " + L().hostDbl : ""}`;
     return `<div class="qhost">
       <div class="meta">
         <span class="pill ${r.double ? "hot" : ""}">${pill}</span>
-        <span class="pill hot"><span id="anscount">0</span> / ${this.roster().length} responderam</span>
+        <span class="pill hot"><span id="anscount">0</span> / ${this.roster().length} ${L().hostAnswered}</span>
       </div>
       <div class="timer" id="timerwrap"><i id="tbar" style="width:100%"></i></div>
       <h1>${esc(r.q.p)}</h1>
@@ -1356,38 +1579,38 @@ const Host = {
   revealHtml(r) {
     const rv = this.reveal;
     if (rv.type === "rate") {
-      return `<div><span class="pill hot">⭐ Nota da experiência</span>
+      return `<div><span class="pill hot">${L().hostRateBig}</span>
         <div class="rate-big grad-text sg anim-zoom">${rv.avg.toFixed(1)}</div>
         <div class="rate-stars">${"⭐".repeat(Math.round(rv.avg) || 1)}</div>
-        <p style="color:var(--muted);font-size:16px">${rv.n} avaliações do público, ao vivo</p></div>`;
+        <p style="color:var(--muted);font-size:16px">${L().hostRateN(rv.n)}</p></div>`;
     }
     if (rv.type === "reflex") {
-      return `<div><span class="pill hot">⚡ Reflexo · os mais rápidos</span>
+      return `<div><span class="pill hot">${L().hostFast}</span>
         <div class="rxlist">
           ${rv.times.length ? rv.times.map((t, i) => `<div class="rxrow ${i === 0 ? "first" : ""}" style="animation-delay:${i * 0.12}s">
             <span class="nm">${i === 0 ? "⚡" : (i + 1) + "º"} ${t.avatar || ""} ${esc(t.name || "")}</span><span class="ms">${t.ms} ms</span></div>`).join("")
-          : `<p style="color:var(--muted)">Ninguém tocou a tempo 😅</p>`}
+          : `<p style="color:var(--muted)">${L().hostNoTap}</p>`}
         </div></div>`;
     }
     if (rv.type === "bet") {
-      return `<div><span class="pill hot">🎲 Apostas fechadas</span>
+      return `<div><span class="pill hot">${L().hostBetsClosed}</span>
         <div class="rate-big grad-text sg anim-zoom">${rv.total}</div>
-        <p style="color:var(--muted);font-size:16px">pontos em jogo · ${rv.nB} jogador${rv.nB === 1 ? "" : "es"} apostaram · tudo se resolve na pergunta final!</p></div>`;
+        <p style="color:var(--muted);font-size:16px">${L().hostBetsInfo(rv.nB)}</p></div>`;
     }
     if (rv.type === "order") {
-      return `<div><span class="pill hot">🔀 A ordem certa era</span>
+      return `<div><span class="pill hot">${L().hostOrderWas}</span>
         <div class="rxlist">
           ${rv.items.map((it, i) => `<div class="rxrow ${i === 0 ? "first" : ""}" style="animation-delay:${i * 0.12}s">
             <span class="nm">${i + 1}º ${esc(it)}</span></div>`).join("")}
         </div>
-        <p style="color:var(--muted);margin-top:16px">${rv.perfect} de ${rv.n} jogador${rv.n === 1 ? "" : "es"} acertaram a sequência completa (+300 de bônus)</p></div>`;
+        <p style="color:var(--muted);margin-top:16px">${L().hostOrderPerfect(rv.perfect, rv.n)}</p></div>`;
     }
     const isPoll = rv.type === "poll";
     const totV = Math.max(1, rv.dist.reduce((a, b) => a + b, 0));
     const maxD = Math.max(1, ...rv.dist);
     const lb = rv.leaderboard || [];
     return `<div class="reveal">
-      <div style="text-align:center"><span class="pill ${rv.double ? "hot" : ""}">${isPoll ? "🗳 A plateia decidiu" : rv.double ? "Resultado · valeu DOBRO ✖2" : "Resultado"}</span></div>
+      <div style="text-align:center"><span class="pill ${rv.double ? "hot" : ""}">${isPoll ? L().hostPoll : rv.double ? L().hostResultDbl : L().hostResult}</span></div>
       <h2 class="sg">${esc(r.q.p)}</h2>
       <div class="grid2">
         <div class="bars">
@@ -1399,9 +1622,9 @@ const Host = {
               <b class="sg" style="color:${isC ? "var(--ok)" : "var(--muted)"}">${isPoll ? Math.round((n / totV) * 100) + "%" : n}</b></div>
               <div class="track"><i style="width:${(n / maxD) * 100}%;min-width:${n ? 12 : 0}px;background:${isC ? "var(--ok)" : OPT[i].color}"></i></div></div>`;
           }).join("")}
-          ${isPoll ? `<p style="color:var(--muted);font-size:13.5px">Pesquisa ao vivo com o público · 100 pts de participação 🙌</p>` : ""}
+          ${isPoll ? `<p style="color:var(--muted);font-size:13.5px">${L().hostPollFoot}</p>` : ""}
         </div>
-        <div class="card lb"><div class="lb-title sg">🏆 Ranking</div>
+        <div class="card lb"><div class="lb-title sg">${L().hostRank}</div>
           ${lb.slice(0, 6).map((p, i) => `<div class="lb-row ${i === 0 ? "first" : ""}">
             <span style="font-weight:${i === 0 ? 700 : 500}">${i + 1}º ${p.avatar} ${esc(p.name)}</span><b style="color:${i === 0 ? "var(--c1l)" : "var(--muted)"}">${p.score}</b></div>`).join("")}
         </div>
@@ -1416,8 +1639,8 @@ const Host = {
         <div class="col sg">${n}</div>
       </div>`;
     return `<div class="podium">
-      <span class="pill hot">Fim de jogo</span>
-      <h1 class="sg">Campeões <span class="grad-text">${esc(this.cfgBrand.marca)}</span></h1>
+      <span class="pill hot">${L().hostEnd}</span>
+      <h1 class="sg">${L().hostChampions} <span class="grad-text">${esc(this.cfgBrand.marca)}</span></h1>
       <div class="pod-row">
         ${slot(top[1], "silver", "🥈", "2", 150)}
         ${slot(top[0], "gold", "🥇", "1", 205)}
@@ -1597,19 +1820,19 @@ const Player = {
       <div class="stage"><div class="stage-inner join">
         <div class="jhead">
           <div class="lg">T<span style="color:var(--c1)">3</span>i ARENA</div>
-          <p>Entre com o código do telão</p>
+          <p>${L().joinTitle}</p>
         </div>
         <div class="col" style="display:flex;flex-direction:column;gap:12px">
-          <input class="inp inp-code" id="code" maxlength="4" placeholder="CÓDIGO" value="${esc(prefCode || "")}" autocomplete="off">
-          <input class="inp inp-name" id="name" maxlength="14" placeholder="Seu nome">
-          <input class="inp inp-name" id="email" type="email" placeholder="Seu e-mail" style="font-size:15px">
-          <input class="inp inp-name" id="phone" type="tel" placeholder="WhatsApp (opcional)" style="font-size:15px">
+          <input class="inp inp-code" id="code" maxlength="4" placeholder="${L().phCode}" value="${esc(prefCode || "")}" autocomplete="off">
+          <input class="inp inp-name" id="name" maxlength="14" placeholder="${L().phName}">
+          <input class="inp inp-name" id="email" type="email" placeholder="${L().phEmail}" style="font-size:15px">
+          <input class="inp inp-name" id="phone" type="tel" placeholder="${L().phPhone}" style="font-size:15px">
           <label class="lgpd"><input type="checkbox" id="optin" checked>
-            <span>Aceito receber novidades da marca por e-mail/WhatsApp. Dados tratados conforme a LGPD.</span></label>
+            <span>${L().lgpd}</span></label>
           <div class="avgrid" id="avatars">${AVATARS.map((a) => `<button data-a="${a}" class="${a === "😎" ? "sel" : ""}">${a}</button>`).join("")}</div>
-          <button class="btn btn-primary" id="join" style="width:100%">Entrar na arena 🎮</button>
+          <button class="btn btn-primary" id="join" style="width:100%">${L().joinBtn}</button>
           <p class="err-msg hidden" id="err"></p>
-          <button class="btn btn-mini" id="back" style="align-self:center">← voltar</button>
+          <button class="btn btn-mini" id="back" style="align-self:center">${L().back}</button>
         </div>
       </div></div>`;
     qsa("#avatars button").forEach((b) => b.onclick = () => {
@@ -1635,7 +1858,7 @@ const Player = {
     const name = qs("#name").value.trim();
     const email = qs("#email").value.trim();
     const err = qs("#err");
-    if (code.length !== 4 || !name) { err.textContent = "Preencha o código de 4 letras e seu nome."; err.classList.remove("hidden"); return; }
+    if (code.length !== 4 || !name) { err.textContent = L().errJoin; err.classList.remove("hidden"); return; }
     ac();
     this.code = code; this.name = name.slice(0, 14);
     /* pid persistido por sala: em reentrada o host reconhece o jogador
@@ -1651,9 +1874,9 @@ const Player = {
       this.tr.send({ type: "join", pid: this.pid, name: this.name, avatar: this.avatar });
       this.tr.send({ type: "hello", pid: this.pid });
     };
-    this.tr.onDown = () => showBanner("📶 Conexão instável, reconectando...", 4000);
+    this.tr.onDown = () => showBanner(L().reconnecting, 4000);
     this.tr.onReconnect = () => {
-      showBanner("✅ Reconectado!", 2500);
+      showBanner(L().reconnected, 2500);
       this.tr.send({ type: "join", pid: this.pid, name: this.name, avatar: this.avatar });
       this.tr.send({ type: "hello", pid: this.pid });
     };
@@ -1667,7 +1890,7 @@ const Player = {
         this.tr.leave();
         this.renderJoin(code);
         const e2 = qs("#err");
-        e2.textContent = "Sala não encontrada. Confere o código no telão.";
+        e2.textContent = L().errRoom;
         e2.classList.remove("hidden");
         qs("#name").value = name;
       }
@@ -1682,9 +1905,9 @@ const Player = {
       this.st = null;
       app.innerHTML = `<div class="stage"><div class="stage-inner">
         <div class="center"><div class="em">🚪</div>
-        <div class="ti sg">Sua participação foi encerrada</div>
-        <div class="su">A produção encerrou sua sessão nesta sala.</div>
-        <button class="btn btn-ghost" id="bk" style="margin-top:22px">Voltar ao início</button></div></div></div>`;
+        <div class="ti sg">${L().kickTitle}</div>
+        <div class="su">${L().kickSub}</div>
+        <button class="btn btn-ghost" id="bk" style="margin-top:22px">${L().kickBack}</button></div></div></div>`;
       qs("#bk").onclick = () => Router.landing();
       return;
     }
@@ -1693,7 +1916,10 @@ const Player = {
     this.clockOffset = (st.hostNow || Date.now()) - Date.now();
     const first = !this.st;
     this.st = st;
-    if (first) applyTheme(st.brand.c1, st.brand.c2);
+    if (first) {
+      applyTheme(st.brand.c1, st.brand.c2);
+      if (st.brand.lang) setLang(st.brand.lang);
+    }
     /* heartbeat com o mesmo estado não re-renderiza (evita piscar a tela
        e atrapalhar um toque em andamento); só atualiza o relógio acima */
     const sig = st.phase + "|" + st.ri + "|" + (st.reveal ? st.reveal.type : "");
@@ -1709,7 +1935,7 @@ const Player = {
           const el = qs("#p-reflex");
           if (el && this.myAnswer === null) {
             el.classList.remove("wait"); el.classList.add("go");
-            el.textContent = "TOQUE AGORA! ⚡"; SFX.go(); vibrate(120);
+            el.textContent = L().tapNow; SFX.go(); vibrate(120);
           }
         }, wait);
       }
@@ -1755,19 +1981,19 @@ const Player = {
             <div class="medal">${medal}</div>
             <div class="av">${this.avatar}</div>
             <div class="nm sg">${esc(this.name)}</div>
-            ${pos ? `<div class="pos sg">${pos}º</div><div class="pts sg">${lb[idx].score} pontos</div>` : `<div class="pos sg" style="font-size:22px">Joguei ao vivo!</div>`}
+            ${pos ? `<div class="pos sg">${pos}º</div><div class="pts sg">${lb[idx].score} ${L().points}</div>` : `<div class="pos sg" style="font-size:22px">${L().playedLive}</div>`}
             <div class="tag sg">${tag}</div>
           </div>
-          <p class="share-hint sg">📸 Printa e posta no story!</p>
+          <p class="share-hint sg">${L().shareHint}</p>
         </div>`;
       return;
     }
     /* ---- reflexo fullscreen ---- */
     if (st && st.phase === "play" && st.roundType === "reflex") {
       const go = this.hostNow() >= st.goAt;
-      let cls = "wait", txt = "espera o verde...";
-      if (this.myAnswer !== null) { cls = this.tooEarly ? "early" : "hit"; txt = this.tooEarly ? "😬 cedo demais! -100" : "⚡ " + this.myAnswer + " ms"; }
-      else if (go) { cls = "go"; txt = "TOQUE AGORA! ⚡"; }
+      let cls = "wait", txt = L().waitGreen;
+      if (this.myAnswer !== null) { cls = this.tooEarly ? "early" : "hit"; txt = this.tooEarly ? L().tooEarly : "⚡ " + this.myAnswer + " ms"; }
+      else if (go) { cls = "go"; txt = L().tapNow; }
       app.innerHTML = `<button class="reflex ${cls}" id="p-reflex" style="border:none;cursor:pointer"><h1 class="sg" style="pointer-events:none">${txt}</h1></button>`;
       qs("#p-reflex").onpointerdown = () => {
         if (this.myAnswer !== null) return;
@@ -1789,35 +2015,29 @@ const Player = {
     let body = "";
     const center = (em, ti, su, good) => `<div class="center"><div class="em">${em}</div><div class="ti sg ${good ? "good" : ""}">${ti}</div><div class="su">${su}</div></div>`;
     if (!st || st.phase === "lobby") {
-      body = center(this.avatar, "Você está dentro!", "Olha pro telão, o show vai começar...");
+      body = center(this.avatar, L().inTitle, L().inSub);
     } else if (st.phase === "count") {
-      const t = st.roundType === "reflex" ? ["⚡", "Modo Reflexo!", "Toque SÓ quando a tela ficar verde"]
-        : st.roundType === "rate" ? ["⭐", "Avaliação!", "Dê sua nota pra experiência"]
-        : st.roundType === "vm" ? ["🔎", "Verdade ou Mito!", "Só duas opções, escolha bem"]
-        : st.roundType === "order" ? ["🔀", "Ordene!", "Toque nos itens na ordem certa"]
-        : st.roundType === "bet" ? ["🎲", "Aposta!", "Quanto você confia na sua última resposta?"]
-        : st.double ? ["✖2", "VALENDO DOBRO!", "A pergunta final vem aí..."]
-        : ["🧠", "Prepara!", "A pergunta vem aí..."];
+      const C = L().count;
+      const t = C[st.roundType] || (st.double ? C.dbl : C.quiz);
       body = center(t[0], t[1], t[2]);
     } else if (st.phase === "play" && st.roundType === "bet") {
-      const AMT_LBL = ["Sem aposta", "100 pontos", "300 pontos", "500 pontos"];
       body = this.myAnswer === null
         ? `<div>
-            <p class="qmeta">🎲 Aposta</p>
-            <p class="qphone">Quanto você aposta que acerta a pergunta final?</p>
-            <div class="padgrid">${AMT_LBL.map((l, i) => `<button class="pad pad-${i}" data-i="${i}"><span class="shape">${["🙅", "🎲", "💰", "🚀"][i]}</span><span class="txt">${l}</span></button>`).join("")}</div>
-            <p style="color:var(--muted);font-size:13px;margin-top:12px;text-align:center">Acertou: ganha a aposta. Errou: perde os pontos.</p>
+            <p class="qmeta">🎲</p>
+            <p class="qphone">${L().betQ}</p>
+            <div class="padgrid">${L().betAmts.map((l, i) => `<button class="pad pad-${i}" data-i="${i}"><span class="shape">${["🙅", "🎲", "💰", "🚀"][i]}</span><span class="txt">${l}</span></button>`).join("")}</div>
+            <p style="color:var(--muted);font-size:13px;margin-top:12px;text-align:center">${L().betRule}</p>
           </div>`
-        : center("🎲", "Aposta registrada!", "Valendo na pergunta final. Confia!", true);
+        : center("🎲", L().betOk, L().betOkSub, true);
     } else if (st.phase === "play" && st.roundType === "order") {
       if (this.myAnswer !== null) {
-        body = center("🔀", "Sequência enviada!", "Olha o telão pra conferir a ordem certa.");
+        body = center("🔀", L().orderSent, L().orderSentSub);
       } else {
         const disp = (st.q && st.q.disp) || [0, 1, 2, 3];
         const items = (st.q && st.q.items) || [];
         const seq = this.orderSeq || [];
         body = `<div>
-          <p class="qmeta">🔀 Toque nos itens na ordem certa</p>
+          <p class="qmeta">${L().orderTap}</p>
           <p class="qphone">${esc(st.q ? st.q.p : "")}</p>
           <div class="ordlist">
             ${disp.map((di) => {
@@ -1825,64 +2045,64 @@ const Player = {
               return `<button class="ordit ${pos >= 0 ? "sel" : ""}" data-di="${di}"><span class="ordn sg">${pos >= 0 ? (pos + 1) + "º" : "·"}</span><span>${esc(items[di] || "")}</span></button>`;
             }).join("")}
           </div>
-          <button class="btn btn-mini" id="ord-undo" style="margin-top:12px" ${seq.length ? "" : "disabled"}>↩ desfazer</button>
+          <button class="btn btn-mini" id="ord-undo" style="margin-top:12px" ${seq.length ? "" : "disabled"}>${L().undo}</button>
         </div>`;
       }
     } else if (st.phase === "play" && st.roundType === "rate") {
       body = this.myAnswer === null
         ? `<div class="center">
-            <p class="qphone">O que você achou da experiência ${esc(marca)}?</p>
+            <p class="qphone">${L().rateQ(esc(marca))}</p>
             <div class="stars">${[1, 2, 3, 4, 5].map((s) => `<button data-s="${s}">⭐</button>`).join("")}</div>
-            <p style="color:var(--muted);font-size:13px;margin-top:14px">toque na quantidade de estrelas · +50 pts</p></div>`
-        : center("⭐".repeat(clamp(this.myAnswer, 1, 5)), "Valeu!", "Sua nota entrou no telão.", true);
+            <p style="color:var(--muted);font-size:13px;margin-top:14px">${L().rateHint}</p></div>`
+        : center("⭐".repeat(clamp(this.myAnswer, 1, 5)), L().rateOk, L().rateOkSub, true);
     } else if (st.phase === "play") {
       const opts = st.q && st.q.o ? st.q.o : ["", "", "", ""];
       body = this.myAnswer === null
         ? `<div>
-            <p class="qmeta">${st.roundType === "poll" ? "🗳 Vote!" : st.double ? "✖2 Valendo DOBRO!" : "Responda!"}</p>
-            <p class="qphone">${esc(st.q ? st.q.p : "Olha o telão!")}</p>
+            <p class="qmeta">${st.roundType === "poll" ? L().vote : st.double ? L().dblPlay : L().answer}</p>
+            <p class="qphone">${esc(st.q ? st.q.p : "") || L().lookUp}</p>
             <div class="padgrid">${opts.map((o, i) => `<button class="pad pad-${i}" data-i="${i}"><span class="shape">${OPT[i].shape}</span>${st.q ? `<span class="txt">${esc(o)}</span>` : ""}</button>`).join("")}</div>
           </div>`
-        : center("⚡", "Enviado!", "Quanto mais rápido, mais pontos. Olha o telão.");
+        : center("⚡", L().sent, L().sentSub);
     } else if (st.phase === "reveal") {
       const rv = st.reveal;
       const lb = (rv && rv.leaderboard) || [];
       const idx = lb.findIndex((p) => p.pid === this.pid);
       const rank = idx >= 0 ? { pos: idx + 1, score: lb[idx].score } : null;
-      if (!rv) body = center("👀", "Olha o telão!", "");
-      else if (rv.type === "rate") body = center("⭐", "Nota do público: " + (rv.avg ? rv.avg.toFixed(1) : "..."), "Prepara pro pódio!", true);
-      else if (rv.type === "poll") body = center("🗳", "+100 pts", rank ? `Você está em ${rank.pos}º` : "A plateia decidiu!", true);
+      if (!rv) body = center("👀", L().lookUp, "");
+      else if (rv.type === "rate") body = center("⭐", L().crowdRate(rv.avg ? rv.avg.toFixed(1) : "..."), L().podiumSoon, true);
+      else if (rv.type === "poll") body = center("🗳", "+100 " + L().pts, rank ? L().youAre(rank.pos) : L().crowdDecided, true);
       else if (rv.type === "bet") {
         const mine = this.answers[st.ri];
         const amt = mine && Number.isInteger(mine.c) ? BET_AMOUNTS[mine.c] || 0 : 0;
         body = amt
-          ? center("🎲", amt + " pontos na mesa", "Tudo se resolve na pergunta final!", true)
-          : center("🙅", "Sem aposta", "Jogando de boa na pergunta final.");
+          ? center("🎲", L().betOnTable(amt), L().betResolve, true)
+          : center("🙅", L().noBet, L().noBetSub);
       }
       else if (rv.type === "order") {
         const mine = this.answers[st.ri];
-        if (!mine || !mine.perm) body = center("⏱", "Tempo esgotado", "Prepara pra próxima!");
+        if (!mine || !mine.perm) body = center("⏱", L().timeUp, L().nextUp);
         else {
           let hits = 0;
           for (let i = 0; i < 4; i++) if (mine.perm[i] === i) hits++;
           body = hits === 4
-            ? center("🏆", "Sequência perfeita!", "+1300 pts" + (rank ? ` · você está em ${rank.pos}º` : ""), true)
-            : center("🔀", hits + " de 4 na posição certa", "+" + (hits * 250) + " pts" + (rank ? ` · ${rank.pos}º lugar` : ""), hits > 0);
+            ? center("🏆", L().orderPerfect, "+1300 " + L().pts + (rank ? ` · ${L().youAre(rank.pos)}` : ""), true)
+            : center("🔀", L().orderHits(hits), "+" + (hits * 250) + " " + L().pts + (rank ? ` · ${L().place(rank.pos)}` : ""), hits > 0);
         }
       }
       else if (rv.type === "reflex") {
         const mine = this.answers[st.ri];
         body = mine && typeof mine.ms === "number"
-          ? center("⚡", mine.ms + " ms", rank ? `Você está em ${rank.pos}º com ${rank.score} pts` : "Reflexo registrado!", true)
-          : center(mine && mine.early ? "😬" : "⏱", mine && mine.early ? "Cedo demais!" : "Não deu dessa vez", "Bora na próxima!");
+          ? center("⚡", mine.ms + " ms", rank ? `${L().youAre(rank.pos)} · ${rank.score} ${L().pts}` : "", true)
+          : center(mine && mine.early ? "😬" : "⏱", mine && mine.early ? L().early : L().missed, L().goNext);
       } else {
         const right = this.myAnswer !== null && this.myAnswer >= 0 && this.myAnswer === rv.correct;
-        const fr = right ? FRASES_CERTO[st.ri % FRASES_CERTO.length] : FRASES_ERRADO[st.ri % FRASES_ERRADO.length];
+        const fr = right ? L().right[st.ri % L().right.length] : L().wrong[st.ri % L().wrong.length];
         body = this.myAnswer === null
-          ? center("⏱", "Tempo esgotado", "Prepara pra próxima!")
+          ? center("⏱", L().timeUp, L().nextUp)
           : right
-            ? center("✅", fr, rank ? `${rank.pos}º lugar · ${rank.score} pts` : "Pontos garantidos!", true)
-            : center("❌", fr, rank ? `Você está em ${rank.pos}º · dá pra virar!` : "Bora na próxima!");
+            ? center("✅", fr, rank ? `${L().place(rank.pos)} · ${rank.score} ${L().pts}` : L().ptsIn, true)
+            : center("❌", fr, rank ? `${L().youAre(rank.pos)} · ${L().canTurn}` : L().goNext);
       }
     }
     const showRx = st && !(st.phase === "play" && (st.roundType === "reflex" || st.roundType === "rate"));
