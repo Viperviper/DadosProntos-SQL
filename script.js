@@ -338,6 +338,31 @@ const BET_AMOUNTS = [0, 100, 300, 500];
 const ROUND_LABEL = { quiz: "🧠 Quiz", reflex: "⚡ Reflexo", poll: "🗳 Votação", rate: "⭐ Avaliação", vm: "🔎 Verdade ou Mito", order: "🔀 Ordene", bet: "🎲 Aposta" };
 const FRASES_CERTO = ["Mandou bem demais!", "É disso que a gente gosta!", "Craque!"];
 const FRASES_ERRADO = ["Essa passou perto!", "Respira e vem na próxima!", "Quase!"];
+
+/* ---------------- geração de perguntas por IA (via proxy, com fallback) ---------------- */
+async function aiQuestions(marca, tema, n) {
+  /* o endpoint é um proxy do cliente: a API key mora no servidor dele,
+     nunca neste client. Qualquer falha derruba pro banco local */
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  try {
+    const res = await fetch(CFG.AI_PROXY_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ marca, tema, n }),
+      signal: ctrl.signal,
+    });
+    if (!res.ok) throw new Error("proxy " + res.status);
+    const data = await res.json();
+    const list = (data && Array.isArray(data.quiz) ? data.quiz : [])
+      .filter((q) => q && typeof q.p === "string" && q.p.trim()
+        && Array.isArray(q.o) && q.o.length === 4 && q.o.every((o) => typeof o === "string" && o.trim())
+        && Number.isInteger(q.c) && q.c >= 0 && q.c < 4)
+      .map((q) => ({ p: q.p.trim().slice(0, 160), o: q.o.map((o) => o.trim().slice(0, 60)), c: q.c }));
+    if (list.length < 2) throw new Error("resposta inválida do proxy");
+    return list;
+  } finally { clearTimeout(timer); }
+}
 /* ================================================================ TRANSPORTE: Supabase Realtime (produção) ou bus local (demo) ================================================================ */
 
 const HAS_SUPA = !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);
@@ -595,7 +620,7 @@ const Host = {
           <div>
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
               <b class="sg" style="font-size:13px;color:var(--muted);letter-spacing:.1em;text-transform:uppercase">Perguntas do show</b>
-              <button class="link-btn" id="add-q">+ adicionar pergunta</button>
+              <span><button class="link-btn" id="ai-q">✨ gerar com IA</button> · <button class="link-btn" id="add-q">+ adicionar pergunta</button></span>
             </div>
             <div class="col" id="qlist"></div>
           </div>
@@ -631,6 +656,27 @@ const Host = {
     qs("#nq").onchange = renderQ;
     marcaEl.oninput = () => { qs("#go").disabled = !marcaEl.value.trim() || st.quiz.length < 2; };
     qs("#add-q").onclick = () => { st.quiz.push({ p: "Nova pergunta", o: ["Opção A", "Opção B", "Opção C", "Opção D"], c: 0 }); renderQ(); };
+    qs("#ai-q").onclick = async (e) => {
+      const btn = e.currentTarget;
+      if (!CFG.AI_PROXY_URL) {
+        showBanner("Configure AI_PROXY_URL no config.js pra gerar perguntas com IA (guia no README)", 6000);
+        return;
+      }
+      if (btn.dataset.busy) return;
+      btn.dataset.busy = "1";
+      btn.textContent = "✨ gerando...";
+      try {
+        const qz = await aiQuestions(marcaEl.value.trim() || "a marca", BANKS[qs("#banco").value].label, +qs("#nq").value);
+        st.quiz = qz;
+        renderQ();
+        showBanner("✨ Perguntas geradas pela IA. Revise o conteúdo antes de abrir a arena!", 6000);
+      } catch (err) {
+        console.warn("IA indisponível", err);
+        showBanner("IA indisponível agora. Seguindo com o banco local de perguntas.", 5000);
+      }
+      delete btn.dataset.busy;
+      btn.textContent = "✨ gerar com IA";
+    };
     const bindToggle = (id, key, em, lbl) => {
       qs(id).onclick = (e) => {
         st[key] = !st[key];

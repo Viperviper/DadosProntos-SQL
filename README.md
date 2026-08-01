@@ -43,6 +43,48 @@ Dica: o link `https://seu-dominio/arena/?sala=ABCD` abre direto na tela de entra
 - A base de leads é protegida por padrão: o `select` exige usuário autenticado, então em produção o CSV oficial sai pelo painel do Supabase (Table Editor > Export). No modo demonstração o CSV local continua funcionando direto no telão. Quem aceitar o risco pode reabrir a policy de select no `supabase-setup.sql` (comentada no fim do arquivo).
 - O host valida toda resposta que chega no canal: fase e rodada corretas, payload íntegro, horário carimbado pelo relógio do telão (adiantar o relógio do celular não compra pontos de velocidade) e emojis com limite de 1 por segundo por jogador. Para blindagem completa contra client forjado, o caminho é mover a pontuação para uma Edge Function, previsto no backlog do `CLAUDE.md`.
 
+## Perguntas geradas por IA (opcional)
+
+O botão "gerar com IA" da tela de montagem chama um endpoint SEU (proxy), configurado em `AI_PROXY_URL` no `config.js`. A API key do provedor de IA fica no servidor do proxy, nunca no client. Se o endpoint falhar ou demorar mais de 15 segundos, o app segue com o banco local sem quebrar o fluxo.
+
+Contrato do endpoint: `POST {marca, tema, n}` responde `{"quiz":[{"p":"pergunta","o":["A","B","C","D"],"c":0}]}` com `c` sendo o índice da opção correta.
+
+Exemplo de Supabase Edge Function (a chave vem de `ANTHROPIC_API_KEY` nos secrets do projeto, `supabase secrets set`):
+
+```ts
+// supabase/functions/arena-ai/index.ts
+Deno.serve(async (req) => {
+  const cors = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Headers": "content-type",
+  };
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  const { marca, tema, n } = await req.json();
+  const r = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": Deno.env.get("ANTHROPIC_API_KEY")!,
+      "anthropic-version": "2023-06-01",
+    },
+    body: JSON.stringify({
+      model: "claude-sonnet-5",
+      max_tokens: 2000,
+      messages: [{
+        role: "user",
+        content: `Crie ${n} perguntas de quiz em pt-BR sobre "${tema}" para um game show ao vivo da marca ${marca}. Tom leve, respostas curtas, dificuldade média. Responda SOMENTE com JSON no formato {"quiz":[{"p":"pergunta","o":["A","B","C","D"],"c":indiceDaCorreta}]}`,
+      }],
+    }),
+  });
+  const data = await r.json();
+  const text = data.content?.[0]?.text ?? "{}";
+  const json = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
+  return new Response(json, { headers: { ...cors, "content-type": "application/json" } });
+});
+```
+
+Publique com `supabase functions deploy arena-ai` e aponte `AI_PROXY_URL` para `https://SEU-PROJETO.supabase.co/functions/v1/arena-ai`.
+
 ## Posicionamento comercial (resumo)
 
 Não é "um quiz no telão": é uma ativação que transforma o estande em palco, com fila espontânea, dados qualificados com opt-in, pesquisa de mercado ao vivo (votações), nota da experiência medida na hora e relatório entregue ao cliente minutos após o evento. Precifique como show + dados, em três níveis (duração/rodadas/relatório), nunca como aluguel de equipamento.

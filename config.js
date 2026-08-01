@@ -30,6 +30,13 @@ window.ARENA_CONFIG = {
   T_HEARTBEAT: 5000,       // heartbeat de estado do host (ms), sincroniza retardatários
   MAX_PLAYERS: 300,
 
+  /* ---- Geração de perguntas por IA (opcional) ----
+     URL de um endpoint SEU (proxy) que fala com o provedor de IA.
+     A API key fica no servidor, nunca aqui no client.
+     Contrato: POST {marca, tema, n} -> {quiz:[{p, o:[4], c}]}
+     Exemplo de Edge Function no README.                            */
+  AI_PROXY_URL: "",
+
   /* ---- Locutor (síntese de voz pt-BR) ---- */
   VOICE_ENABLED: true,
 
