@@ -1,0 +1,60 @@
+# CLAUDE.md · T3i ARENA
+
+## O que é este projeto
+
+Game show multiplayer ao vivo para eventos de marca, produto do catálogo da **T3i Experience** (event tech / ativações de marca, clientes como Coca-Cola, Ambev, Stone). Um telão (LED/projetor) roda o show; o público entra pelo celular via QR/código de 4 letras e joga junto: Quiz, Reflexo (velocidade de toque em ms) e Votação da plateia. Tem locutor por síntese de voz, chuva de emojis em tempo real, streaks, pódio cinematográfico com fogos, avaliação da experiência por estrelas, captura de leads com opt-in LGPD e relatório de métricas com exportação CSV.
+
+O produto vende **atenção, participação, conteúdo e dados** para marcas — nunca descrever como "aluguel de equipamento". Todo texto voltado a cliente segue o padrão da casa T3i: português claro, tom premium, **nunca usar travessão**.
+
+## Arquitetura (não mudar sem motivo forte)
+
+Padrão T3i de 4 arquivos, vanilla JS, zero build step:
+
+- `index.html` — casca + camadas de efeito (canvas partículas, canvas fogos, layer emoji) + CDNs (supabase-js v2, qrcodejs)
+- `style.css` — design system completo; tema dinâmico via CSS custom properties (`--c1`, `--c2` = cores da marca aplicadas em runtime por `applyTheme()`)
+- `config.js` — `window.ARENA_CONFIG`: credenciais Supabase, tempos do show, marca padrão, bots
+- `script.js` — todo o app, organizado em módulos por comentário:
+  1. utils / tema / áudio sintetizado (WebAudio, sem assets) / voz (speechSynthesis pt-BR) / FX / bancos de perguntas
+  2. transporte: `SupabaseTransport` (produção) e `LocalTransport` + `spawnBots` (modo demonstração) com a MESMA interface (`send`, `onMsg`, `onPresence`, `presenceList`, `leave`) — qualquer transporte novo deve manter essa interface
+  3. `Host` — telão: setup com editor de perguntas, máquina de estados do show, telas, relatório
+  4. `Player` — celular: join + lead, telas por fase, card final de story; `Router` + boot
+
+## Protocolo de sincronização
+
+- Canal: `arena-{CODE}` (Supabase Realtime broadcast + presence). Host é **autoritativo**: só ele calcula pontuação e transições.
+- Host → todos: `{type:'state', st:{phase, ri, total, roundType, q, endsAt, goAt, hostNow, brand, reveal}}` a cada transição e ao receber `hello`.
+- Player → host: `{type:'join'|'hello'|'answer'|'rx', ...}`. Resposta: `answer.a = {c, at}` (quiz/poll/rate) ou `{ms|early, at}` (reflexo).
+- Fases: `lobby → count → play → reveal → (próxima rodada | podium)`. Roteiro: perguntas quiz, reflexo no meio, votações, avaliação (`rate`) por último.
+- Relógio: player calcula `clockOffset = hostNow - Date.now()` para o Reflexo ser justo entre aparelhos.
+- Pontuação: quiz 500 + até 500 por velocidade + streak (n≥2 → n*120); reflexo max(100, 1100-ms), toque antecipado -100; poll +100; rate +50.
+
+## Supabase
+
+- Realtime: só canais (broadcast/presence), sem tabela.
+- Leads: tabela `public.arena_leads` (ver `supabase-setup.sql`), insert e select liberados pra anon (select aberto é atalho pro CSV no telão — endurecer é item do backlog).
+- Sem credenciais no config → modo demonstração com bots locais (usado em reunião comercial; preservar sempre esse modo).
+
+## Convenções
+
+- Vanilla JS, sem framework e sem bundler; `node --check script.js` precisa passar.
+- Textos de interface em pt-BR; nunca travessão em texto de cliente.
+- Sons apenas sintetizados (WebAudio); efeitos em canvas; nada de assets binários.
+- Mobile-first no fluxo do player; telão pensado pra 1080p+.
+- Testar sempre nos dois modos: demo (bots) e produção (2+ dispositivos reais).
+
+## Backlog priorizado (continuar daqui)
+
+1. **Robustez de rede**: reconexão automática do canal (player e host), reentrada preservando pid/pontuação (persistir pid em sessionStorage), heartbeat de estado a cada ~5s para retardatários.
+2. **Segurança**: mover pontuação/validação pra Edge Function ou endurecer (hoje um player malicioso pode forjar `answer`); restringir select de leads a operador autenticado; rate-limit de `rx`.
+3. **Painel do operador** em janela separada (controle do show sem expor botões no telão projetado): pular, repetir, expulsar jogador, disparar emoji, ver leads chegando.
+4. **Multi-sessão e histórico**: salvar cada show (métricas + leads) no Supabase, listagem de shows passados, relatório em PDF com identidade T3i (Space Grotesk + Inter Tight, accent #E84F2C).
+5. **Novos modos de rodada**: "Verdade ou Mito", "Ordene" (arrastar), "Aposta" (apostar pontos na própria resposta), rodada final valendo dobro.
+6. **Geração de perguntas por IA** via endpoint proxy (nunca expor API key no client) com fallback nos bancos locais.
+7. **Telão**: modo espera/atração entre sessões (loop com QR + highlights), suporte a 2 telas (telão limpo + operador), upload de logo (arquivo, não só URL).
+8. **Escala**: teste de carga 200+ conexões; agregar `rx` no host; considerar throttle de re-render.
+9. **i18n** (es/en) para eventos internacionais.
+10. **PWA** pro player (add to home screen, ícone da marca).
+
+## Como rodar
+
+Demo: abrir `index.html` (ou servir a pasta). Produção: preencher Supabase no `config.js`, rodar `supabase-setup.sql`, servir via https. Guia completo no `README.md`.

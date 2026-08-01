@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#0D0E12">
+<title>T3i ARENA · Game show ao vivo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter+Tight:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- camadas de efeito -->
+  <canvas id="fx-particles"></canvas>
+  <canvas id="fx-burst"></canvas>
+  <div id="fx-emoji"></div>
+  <div id="banner" class="banner hidden"></div>
+
+  <!-- app -->
+  <main id="app"></main>
+
+  <!-- libs -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+
+  <!-- T3i -->
+  <script src="config.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>

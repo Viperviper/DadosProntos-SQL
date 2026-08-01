@@ -1,0 +1,1309 @@
+/* ================================================================
+   T3i ARENA · script.js
+   Game show multiplayer ao vivo: telão (host) + celulares (players)
+   Produção: Supabase Realtime · Demo: bus local com jogadores bots
+   ================================================================ */
+"use strict";
+
+const CFG = window.ARENA_CONFIG || {};
+const T = {
+  COUNT: CFG.T_COUNT || 3300, QUESTION: CFG.T_QUESTION || 20000,
+  REVEAL: CFG.T_REVEAL || 8000, RXWINDOW: CFG.T_RXWINDOW || 4000, RATE: CFG.T_RATE || 14000,
+};
+const app = document.getElementById("app");
+const qs = (s, el) => (el || document).querySelector(s);
+const qsa = (s, el) => Array.from((el || document).querySelectorAll(s));
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const rid = () => Math.random().toString(36).slice(2, 8);
+const newCode = () => { const A = "ABCDEFGHJKLMNPQRSTUVWXYZ"; let s = ""; for (let i = 0; i < 4; i++) s += A[Math.floor(Math.random() * A.length)]; return s; };
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const vibrate = (p) => { try { navigator.vibrate && navigator.vibrate(p); } catch (e) {} };
+
+/* ---------------- tema dinâmico (cores da marca em CSS vars) ---------------- */
+function hexToRgb(hex) {
+  const h = hex.replace("#", "");
+  const f = h.length === 3 ? h.split("").map((c) => c + c).join("") : h;
+  const n = parseInt(f, 16);
+  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+}
+function shade(hex, pct) {
+  const { r, g, b } = hexToRgb(hex);
+  const t = pct < 0 ? 0 : 255, p = Math.abs(pct);
+  const c = (v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, "0");
+  return "#" + c(r + (t - r) * p) + c(g + (t - g) * p) + c(b + (t - b) * p);
+}
+function lum(hex) {
+  const { r, g, b } = hexToRgb(hex);
+  const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+}
+function applyTheme(c1, c2) {
+  const root = document.documentElement.style;
+  root.setProperty("--c1", c1);
+  root.setProperty("--c2", c2);
+  root.setProperty("--c1l", shade(c1, 0.28));
+  root.setProperty("--on-c1", lum(c1) > 0.45 ? "#101114" : "#FFFFFF");
+  const { r, g, b } = hexToRgb(c1);
+  root.setProperty("--glow", `rgba(${r},${g},${b},.38)`);
+  const base = lum(c1) < 0.5 ? shade(c1, -0.78) : "#0D0E12";
+  root.setProperty("--bg", shade(base, -0.35));
+}
+const monogram = (m) => (m || "T3i").trim().split(/\s+/).map((w) => w[0]).join("").slice(0, 3).toUpperCase();
+
+/* ---------------- áudio sintetizado ---------------- */
+const AudioSt = { ctx: null, muted: false };
+function ac() {
+  if (!AudioSt.ctx) { try { AudioSt.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return null; } }
+  if (AudioSt.ctx && AudioSt.ctx.state === "suspended") AudioSt.ctx.resume();
+  return AudioSt.ctx;
+}
+function tone(freq, dur, o) {
+  o = o || {};
+  if (AudioSt.muted) return;
+  const ctx = ac(); if (!ctx) return;
+  const t0 = ctx.currentTime + (o.when || 0);
+  const osc = ctx.createOscillator(), g = ctx.createGain();
+  osc.type = o.type || "sine";
+  osc.frequency.setValueAtTime(freq, t0);
+  if (o.slideTo) osc.frequency.exponentialRampToValueAtTime(o.slideTo, t0 + dur);
+  g.gain.setValueAtTime(0, t0);
+  g.gain.linearRampToValueAtTime(o.gain || 0.12, t0 + 0.015);
+  g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+  osc.connect(g); g.connect(ctx.destination);
+  osc.start(t0); osc.stop(t0 + dur + 0.05);
+}
+function noiseBurst(dur, o) {
+  o = o || {};
+  if (AudioSt.muted) return;
+  const ctx = ac(); if (!ctx) return;
+  const t0 = ctx.currentTime + (o.when || 0);
+  const buf = ctx.createBuffer(1, ctx.sampleRate * dur, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
+  const s = ctx.createBufferSource(); s.buffer = buf;
+  const g = ctx.createGain(); g.gain.value = o.gain || 0.1;
+  s.connect(g); g.connect(ctx.destination); s.start(t0);
+}
+const SFX = {
+  tick: () => tone(880, 0.06, { type: "square", gain: 0.06 }),
+  qStart: () => { tone(392, 0.12); tone(523, 0.12, { when: 0.1 }); tone(659, 0.2, { when: 0.2, gain: 0.14 }); },
+  right: () => { tone(659, 0.1, { gain: 0.16 }); tone(880, 0.22, { when: 0.09, gain: 0.16 }); },
+  wrong: () => tone(196, 0.35, { type: "sawtooth", gain: 0.1, slideTo: 110 }),
+  reveal: () => { tone(523, 0.12, { gain: 0.13 }); tone(659, 0.12, { when: 0.1 }); tone(784, 0.3, { when: 0.2, gain: 0.15 }); },
+  go: () => tone(1318, 0.25, { type: "square", gain: 0.2 }),
+  drum: () => { for (let i = 0; i < 10; i++) noiseBurst(0.05, { gain: 0.08, when: i * 0.09 }); },
+  fanfare: () => [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.35, { when: i * 0.14, gain: 0.16, type: "triangle" })),
+  pop: () => tone(700, 0.07, { type: "triangle", gain: 0.1, slideTo: 1000 }),
+  stars: () => [784, 988, 1175, 1318, 1568].forEach((f, i) => tone(f, 0.14, { when: i * 0.08, gain: 0.12, type: "triangle" })),
+  countdown: () => {
+    tone(523, 0.15, { gain: 0.18, type: "triangle" });
+    tone(523, 0.15, { when: 1.05, gain: 0.18, type: "triangle" });
+    tone(523, 0.15, { when: 2.1, gain: 0.18, type: "triangle" });
+    tone(1046, 0.45, { when: 3.1, gain: 0.2, type: "triangle" });
+  },
+};
+
+/* ---------------- locutor (voz) ---------------- */
+const VoiceSt = { enabled: CFG.VOICE_ENABLED !== false };
+function speak(text, rate) {
+  if (!VoiceSt.enabled || !text) return;
+  try {
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "pt-BR"; u.rate = rate || 1.05; u.pitch = 1.02;
+    const vs = window.speechSynthesis.getVoices();
+    const v = vs.find((x) => x.lang && x.lang.toLowerCase().startsWith("pt-b")) || vs.find((x) => x.lang && x.lang.toLowerCase().startsWith("pt"));
+    if (v) u.voice = v;
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(u);
+  } catch (e) {}
+}
+
+/* ---------------- efeitos visuais ---------------- */
+const FX = (() => {
+  const pCanvas = document.getElementById("fx-particles");
+  const bCanvas = document.getElementById("fx-burst");
+  const eLayer = document.getElementById("fx-emoji");
+  const pCtx = pCanvas.getContext("2d");
+  const bCtx = bCanvas.getContext("2d");
+  let W = 0, H = 0, parts = [], bursts = [], burstTimer = null, ambientOn = false;
+  function resize() {
+    W = pCanvas.width = bCanvas.width = window.innerWidth;
+    H = pCanvas.height = bCanvas.height = window.innerHeight;
+  }
+  window.addEventListener("resize", resize); resize();
+  function ambient(c1, c2) {
+    parts = Array.from({ length: 26 }, () => ({
+      x: Math.random() * W, y: Math.random() * H, r: 1 + Math.random() * 2.5,
+      vx: (Math.random() - 0.5) * 0.25, vy: -0.1 - Math.random() * 0.25,
+      col: Math.random() > 0.5 ? c1 : c2, a: 0.12 + Math.random() * 0.2,
+    }));
+    ambientOn = true;
+  }
+  function stopAmbient() { ambientOn = false; pCtx.clearRect(0, 0, W, H); }
+  function fireworks(colors, ms) {
+    const burst = () => {
+      const cx = W * (0.15 + Math.random() * 0.7), cy = H * (0.12 + Math.random() * 0.4);
+      const col = colors[Math.floor(Math.random() * colors.length)];
+      for (let i = 0; i < 46; i++) {
+        const a = (Math.PI * 2 * i) / 46 + Math.random() * 0.2, v = 2.5 + Math.random() * 3.5;
+        bursts.push({ x: cx, y: cy, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1, col, r: 2 + Math.random() * 2 });
+      }
+      noiseBurst(0.25, { gain: 0.07 });
+    };
+    burst();
+    clearInterval(burstTimer);
+    burstTimer = setInterval(burst, 700);
+    setTimeout(() => clearInterval(burstTimer), ms || 8000);
+  }
+  function emojiDrop(emoji, n) {
+    for (let i = 0; i < (n || 1); i++) {
+      const s = document.createElement("span");
+      s.textContent = emoji;
+      s.style.left = 4 + Math.random() * 92 + "%";
+      s.style.fontSize = 26 + Math.random() * 26 + "px";
+      s.style.animationDuration = 2.6 + Math.random() * 2 + "s";
+      eLayer.appendChild(s);
+      setTimeout(() => s.remove(), 5200);
+    }
+    SFX.pop();
+  }
+  (function loop() {
+    if (ambientOn) {
+      pCtx.clearRect(0, 0, W, H);
+      for (const p of parts) {
+        p.x += p.vx; p.y += p.vy;
+        if (p.y < -10) { p.y = H + 10; p.x = Math.random() * W; }
+        if (p.x < -10) p.x = W + 10; if (p.x > W + 10) p.x = -10;
+        pCtx.globalAlpha = p.a; pCtx.fillStyle = p.col;
+        pCtx.beginPath(); pCtx.arc(p.x, p.y, p.r, 0, Math.PI * 2); pCtx.fill();
+      }
+      pCtx.globalAlpha = 1;
+    }
+    bCtx.clearRect(0, 0, W, H);
+    bursts = bursts.filter((p) => p.life > 0);
+    for (const p of bursts) {
+      p.vy += 0.05; p.x += p.vx; p.y += p.vy; p.life -= 0.016;
+      bCtx.globalAlpha = Math.max(0, p.life);
+      bCtx.fillStyle = p.col;
+      bCtx.beginPath(); bCtx.arc(p.x, p.y, p.r, 0, Math.PI * 2); bCtx.fill();
+    }
+    bCtx.globalAlpha = 1;
+    requestAnimationFrame(loop);
+  })();
+  return { ambient, stopAmbient, fireworks, emojiDrop };
+})();
+
+function showBanner(text, ms) {
+  const b = document.getElementById("banner");
+  b.textContent = text;
+  b.classList.remove("hidden");
+  clearTimeout(showBanner._t);
+  showBanner._t = setTimeout(() => b.classList.add("hidden"), ms || 5000);
+}
+
+/* ---------------- constantes de jogo ---------------- */
+const OPT = [
+  { color: "#E0443A", shape: "▲" },
+  { color: "#2D7FF9", shape: "◆" },
+  { color: "#E8A312", shape: "●" },
+  { color: "#27AE60", shape: "■" },
+];
+const AVATARS = ["😎", "🦁", "🚀", "🔥", "👑", "🐉", "⚡", "🍀", "🎯", "🤖", "🦄", "🏆"];
+const RX_EMOJIS = ["🔥", "❤️", "😂", "👏", "🤯", "⚡"];
+
+/* ---------------- bancos de perguntas ---------------- */
+const BANKS = {
+  marca: {
+    label: "Universo da marca",
+    quiz: (m) => [
+      { p: `O que mais atrai o público em uma experiência da ${m}?`, o: ["Filas paradas", "Tecnologia interativa", "Panfletos", "Silêncio"], c: 1 },
+      { p: "Quantos segundos dura a atenção média em um estande comum?", o: ["8 segundos", "2 minutos", "10 minutos", "1 hora"], c: 0 },
+      { p: "O que transforma um brinde em lembrança?", o: ["Ser genérico", "Ser personalizado", "Ser escondido", "Ser caro"], c: 1 },
+      { p: `Qual valor combina mais com a ${m}?`, o: ["Ficar parado", "Inovação", "Fazer igual", "Distância"], c: 1 },
+      { p: `Quem joga na arena da ${m} sente:`, o: ["Tédio", "Adrenalina", "Sono", "Frio"], c: 1 },
+      { p: "Depois de uma boa experiência, o público:", o: ["Esquece", "Posta e comenta", "Reclama", "Vai embora"], c: 1 },
+    ],
+    polls: (m) => [
+      { p: `Qual experiência a ${m} deveria trazer no próximo evento?`, o: ["Robô no estande", "Foto com IA", "Game no telão", "Brinde na hora"] },
+      { p: "O que faz um evento ser inesquecível?", o: ["As pessoas", "As experiências", "A comida", "Os brindes"] },
+    ],
+  },
+  futebol: {
+    label: "Futebol",
+    quiz: () => [
+      { p: "Quantos jogadores um time tem em campo?", o: ["9", "10", "11", "12"], c: 2 },
+      { p: "Quantas Copas do Mundo o Brasil venceu?", o: ["3", "4", "5", "6"], c: 2 },
+      { p: "Quanto tempo dura um tempo de jogo?", o: ["30 min", "40 min", "45 min", "60 min"], c: 2 },
+      { p: "O que significa levar cartão vermelho?", o: ["Advertência", "Expulsão", "Falta", "Impedimento"], c: 1 },
+      { p: "Qual país sediou a Copa de 2022?", o: ["Rússia", "Catar", "EUA", "Japão"], c: 1 },
+      { p: "Pelé marcou mais de quantos gols na carreira?", o: ["500", "700", "1000", "1500"], c: 2 },
+    ],
+    polls: () => [
+      { p: "Qual o melhor jeito de ver futebol?", o: ["No estádio", "Em casa com amigos", "No bar", "Pelo celular"] },
+      { p: "O que não pode faltar no dia de jogo?", o: ["Camisa do time", "Churrasco", "Amigos", "Superstição"] },
+    ],
+  },
+  anos2000: {
+    label: "Anos 2000",
+    quiz: () => [
+      { p: "Qual aparelho tocava MP3 e virou febre?", o: ["Walkman", "iPod", "Discman", "Rádio"], c: 1 },
+      { p: "Qual rede social pedia depoimento no perfil?", o: ["Facebook", "MySpace", "Orkut", "MSN"], c: 2 },
+      { p: "O que era o 'toque polifônico'?", o: ["Dança", "Toque de celular", "Jogo", "Penteado"], c: 1 },
+      { p: "Qual programa tinha o famoso 'chamar atenção'?", o: ["ICQ", "MSN Messenger", "Skype", "WhatsApp"], c: 1 },
+      { p: "Celular icônico que 'não quebrava':", o: ["iPhone 3G", "Nokia 1100", "Motorola V3", "BlackBerry"], c: 1 },
+      { p: "O que se alugava na locadora?", o: ["Livro", "Fita e DVD", "CD de música", "Videogame"], c: 1 },
+    ],
+    polls: () => [
+      { p: "O que mais dá saudade dos anos 2000?", o: ["Orkut", "MSN", "Toque polifônico", "Lan house"] },
+      { p: "Qual moda dos anos 2000 podia voltar?", o: ["Calça baixa", "Óculos colorido", "Gel no cabelo", "Nenhuma!"] },
+    ],
+  },
+  tech: {
+    label: "Tecnologia e inovação",
+    quiz: () => [
+      { p: "O que significa a sigla IA?", o: ["Internet Ativa", "Inteligência Artificial", "Interface Aberta", "Informação Automática"], c: 1 },
+      { p: "Qual empresa criou o iPhone?", o: ["Samsung", "Google", "Apple", "Microsoft"], c: 2 },
+      { p: "O que um QR Code faz?", o: ["Toca música", "Abre um link ao escanear", "Carrega bateria", "Tira foto"], c: 1 },
+      { p: "O que é um robô humanoide?", o: ["Robô com forma humana", "Drone", "Carro autônomo", "Aspirador"], c: 0 },
+      { p: "Qual destas é uma moeda digital?", o: ["Bitcoin", "Dólar", "Euro", "Real"], c: 0 },
+      { p: "O que o 5G melhora no celular?", o: ["A câmera", "A velocidade da internet", "A bateria", "O tamanho"], c: 1 },
+    ],
+    polls: () => [
+      { p: "Qual tecnologia mais impressiona você?", o: ["IA", "Robôs", "Realidade virtual", "Carros autônomos"] },
+      { p: "O futuro vai ter mais:", o: ["Robôs", "Telas", "Voz", "Hologramas"] },
+    ],
+  },
+  geral: {
+    label: "Conhecimentos gerais",
+    quiz: () => [
+      { p: "Qual é o maior país do mundo?", o: ["China", "EUA", "Rússia", "Canadá"], c: 2 },
+      { p: "Quantos estados tem o Brasil?", o: ["24", "25", "26", "27"], c: 2 },
+      { p: "Qual planeta é conhecido como planeta vermelho?", o: ["Vênus", "Marte", "Júpiter", "Saturno"], c: 1 },
+      { p: "Quem pintou a Mona Lisa?", o: ["Van Gogh", "Picasso", "Da Vinci", "Michelangelo"], c: 2 },
+      { p: "Qual é o rio mais extenso do mundo?", o: ["Nilo", "Amazonas", "Yangtzé", "Mississippi"], c: 1 },
+      { p: "Quantos minutos tem um dia?", o: ["1240", "1440", "1640", "2440"], c: 1 },
+    ],
+    polls: () => [
+      { p: "Qual superpoder você escolheria?", o: ["Voar", "Ficar invisível", "Ler mentes", "Viajar no tempo"] },
+      { p: "Melhor companhia pra um evento:", o: ["Amigos", "Família", "Colegas", "Vou sozinho mesmo"] },
+    ],
+  },
+};
+
+function locutorPack(marca, showName) {
+  return {
+    abertura: `Senhoras e senhores, sejam bem-vindos ao ${showName}! Peguem o celular, entrem com o código do telão e preparem o dedo!`,
+    rodadas: [
+      `Valendo! Mostra que você conhece o universo ${marca}!`,
+      "Atenção, próxima rodada chegando!",
+      "O jogo tá pegando fogo, bora!",
+    ],
+    reflexo: "Atenção! Toque só quando a tela ficar verde!",
+    rate: "Última rodada! Avalie a experiência com estrelas no seu celular!",
+    podio: `Chegou a hora da verdade no ${showName}. Rufem os tambores!`,
+  };
+}
+const FRASES_CERTO = ["Mandou bem demais!", "É disso que a gente gosta!", "Craque!"];
+const FRASES_ERRADO = ["Essa passou perto!", "Respira e vem na próxima!", "Quase!"];
+/* ================================================================ TRANSPORTE: Supabase Realtime (produção) ou bus local (demo) ================================================================ */
+
+const HAS_SUPA = !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);
+let supa = null;
+if (HAS_SUPA) {
+  try { supa = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY); } catch (e) { console.error(e); }
+}
+
+function SupabaseTransport(code, meta) {
+  const ch = supa.channel("arena-" + code, { config: { presence: { key: meta.pid }, broadcast: { self: false } } });
+  const api = {
+    mode: "supabase",
+    onMsg: null, onPresence: null, ready: false,
+    send(msg) { ch.send({ type: "broadcast", event: "game", payload: msg }); },
+    presenceList() {
+      const st = ch.presenceState();
+      return Object.values(st).flat();
+    },
+    leave() { try { supa.removeChannel(ch); } catch (e) {} },
+  };
+  ch.on("broadcast", { event: "game" }, ({ payload }) => api.onMsg && api.onMsg(payload));
+  ch.on("presence", { event: "sync" }, () => api.onPresence && api.onPresence(api.presenceList()));
+  ch.subscribe(async (status) => {
+    if (status === "SUBSCRIBED") {
+      await ch.track(meta);
+      api.ready = true;
+      api.onPresence && api.onPresence(api.presenceList());
+      if (api.onReady) api.onReady();
+    }
+  });
+  return api;
+}
+
+/* bus local (mesma aba) para modo demonstração */
+const LocalBus = { channels: {} };
+function LocalTransport(code, meta) {
+  const key = "arena-" + code;
+  if (!LocalBus.channels[key]) LocalBus.channels[key] = { subs: [], presence: {} };
+  const chan = LocalBus.channels[key];
+  const api = {
+    mode: "local",
+    onMsg: null, onPresence: null, ready: true,
+    send(msg) { setTimeout(() => chan.subs.forEach((s) => s !== api && s.onMsg && s.onMsg(msg)), 30); },
+    presenceList() { return Object.values(chan.presence); },
+    leave() {
+      chan.subs = chan.subs.filter((s) => s !== api);
+      delete chan.presence[meta.pid];
+      chan.subs.forEach((s) => s.onPresence && s.onPresence(Object.values(chan.presence)));
+    },
+    _emitPresence() { chan.subs.forEach((s) => s.onPresence && s.onPresence(Object.values(chan.presence))); },
+  };
+  chan.subs.push(api);
+  chan.presence[meta.pid] = meta;
+  setTimeout(() => { api._emitPresence(); if (api.onReady) api.onReady(); }, 50);
+  return api;
+}
+
+function makeTransport(code, meta) {
+  return HAS_SUPA ? SupabaseTransport(code, meta) : LocalTransport(code, meta);
+}
+
+/* ---------------- bots (modo demonstração) ---------------- */
+const BOT_NAMES = ["Marina", "Gabriel", "Julia", "Rafa", "Bia", "Xande", "Tony", "Duda"];
+function spawnBots(code, n) {
+  const bots = [];
+  for (let i = 0; i < n; i++) {
+    const pid = "bot-" + rid();
+    const meta = { pid, role: "player", name: BOT_NAMES[i % BOT_NAMES.length], avatar: AVATARS[i % AVATARS.length], bot: true };
+    const tr = LocalTransport(code, meta);
+    const bot = { pid, meta, tr, skill: 0.35 + Math.random() * 0.5 };
+    tr.onMsg = (msg) => {
+      if (msg.type !== "state") return;
+      const st = msg.st;
+      if (st.phase === "play") {
+        const delay = 900 + Math.random() * 6000;
+        clearTimeout(bot._t);
+        bot._t = setTimeout(() => {
+          if (st.roundType === "quiz") {
+            const right = Math.random() < bot.skill;
+            const c = right ? st.q.c : Math.floor(Math.random() * 4);
+            tr.send({ type: "answer", pid, ri: st.ri, a: { c, at: Date.now() } });
+          } else if (st.roundType === "poll") {
+            tr.send({ type: "answer", pid, ri: st.ri, a: { c: Math.floor(Math.random() * 4), at: Date.now() } });
+          } else if (st.roundType === "rate") {
+            tr.send({ type: "answer", pid, ri: st.ri, a: { c: 4 + (Math.random() > 0.4 ? 1 : 0), at: Date.now() } });
+          } else if (st.roundType === "reflex") {
+            const wait = Math.max(0, st.goAt - Date.now()) + 180 + Math.random() * 700;
+            clearTimeout(bot._t2);
+            bot._t2 = setTimeout(() => {
+              tr.send({ type: "answer", pid, ri: st.ri, a: { ms: Math.round(180 + Math.random() * 700), at: Date.now() } });
+            }, wait);
+          }
+        }, st.roundType === "reflex" ? 10 : delay);
+        if (Math.random() < 0.5) {
+          setTimeout(() => tr.send({ type: "rx", pid, emoji: RX_EMOJIS[Math.floor(Math.random() * RX_EMOJIS.length)] }), 1500 + Math.random() * 8000);
+        }
+      }
+      if (st.phase === "podium" && Math.random() < 0.8) {
+        setTimeout(() => tr.send({ type: "rx", pid, emoji: "🎉" }), 500 + Math.random() * 3000);
+      }
+    };
+    bots.push(bot);
+  }
+  return bots;
+}
+
+/* ---------------- leads (captura real + CSV) ---------------- */
+const Leads = {
+  local: [],
+  async save(room, lead) {
+    this.local.push({ room, ...lead, created_at: new Date().toISOString() });
+    if (supa) {
+      try { await supa.from("arena_leads").insert({ room, name: lead.name, email: lead.email || null, phone: lead.phone || null, optin: !!lead.optin }); }
+      catch (e) { console.warn("lead insert falhou", e); }
+    }
+  },
+  async fetch(room) {
+    if (supa) {
+      try {
+        const { data } = await supa.from("arena_leads").select("*").eq("room", room).order("created_at");
+        if (data && data.length) return data;
+      } catch (e) {}
+    }
+    return this.local.filter((l) => l.room === room);
+  },
+  async exportCsv(room, marca) {
+    const rows = await this.fetch(room);
+    const head = "nome;email;telefone;optin;quando";
+    const body = rows.map((r) => [r.name, r.email || "", r.phone || "", r.optin ? "sim" : "nao", r.created_at || ""].map((v) => String(v).replace(/;/g, ",")).join(";"));
+    const csv = [head].concat(body).join("\n");
+    const blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `leads-arena-${(marca || "t3i").toLowerCase().replace(/\s+/g, "-")}-${room}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    return rows.length;
+  },
+};
+/* ================================================================ HOST (TELÃO) ================================================================ */
+
+const Host = {
+  code: "", tr: null, cfgBrand: null, roteiro: [], content: null,
+  phase: "lobby", ri: 0, endsAt: 0, goAt: 0, reveal: null,
+  scores: {}, streaks: {}, names: {}, answers: {}, rxCount: {},
+  stats: { rounds: [], startedAt: 0 }, bots: [], timers: {}, loopId: null,
+  paused: false,
+
+  /* ---------- setup ---------- */
+  renderSetup() {
+    applyTheme(CFG.BRAND_DEFAULT.cor1, CFG.BRAND_DEFAULT.cor2);
+    FX.stopAmbient();
+    const bankOpts = Object.keys(BANKS).map((k) => `<option value="${k}">${BANKS[k].label}</option>`).join("");
+    app.innerHTML = `
+      <div class="topbar">
+        <span class="brand sg">T<em>3</em>i <span style="font-weight:500;color:var(--muted)">ARENA</span></span>
+        <button class="btn-mini btn" id="back">← início</button>
+      </div>
+      <div class="stage"><div class="stage-inner setup">
+        <h2 class="sg">Montar o show</h2>
+        <p class="desc">${HAS_SUPA ? "Modo produção: multiplayer real via Supabase." : "⚠ Modo demonstração: sem Supabase configurado, o show roda com jogadores virtuais (bots). Perfeito pra apresentar em reunião."}</p>
+        <div class="col">
+          <input class="inp" id="marca" placeholder="Marca do cliente" value="">
+          <input class="inp" id="slogan" placeholder="Slogan da campanha (opcional)">
+          <div class="row">
+            <div class="colorbox"><input type="color" id="cor1" value="${CFG.BRAND_DEFAULT.cor1}"><span>Cor 1</span></div>
+            <div class="colorbox"><input type="color" id="cor2" value="${CFG.BRAND_DEFAULT.cor2}"><span>Cor 2</span></div>
+          </div>
+          <input class="inp" id="logo" placeholder="URL do logo pro telão (opcional)" value="${esc(CFG.BRAND_DEFAULT.logoUrl || "")}">
+          <div class="row">
+            <select class="inp" id="banco">${bankOpts}</select>
+            <select class="inp" id="nq"><option value="3">3 perguntas</option><option value="5" selected>5 perguntas</option><option value="6">6 perguntas</option></select>
+          </div>
+          <div class="row">
+            <button class="toggle on" id="tg-reflex"><span class="em">⚡</span> Reflexo ✓</button>
+            <button class="toggle on" id="tg-poll"><span class="em">🗳</span> Votação ✓</button>
+          </div>
+          <div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+              <b class="sg" style="font-size:13px;color:var(--muted);letter-spacing:.1em;text-transform:uppercase">Perguntas do show</b>
+              <button class="link-btn" id="add-q">+ adicionar pergunta</button>
+            </div>
+            <div class="col" id="qlist"></div>
+          </div>
+          <button class="btn btn-primary" id="go" disabled>Abrir a arena →</button>
+        </div>
+      </div></div>`;
+    const st = { reflex: true, poll: true, quiz: [] };
+    const marcaEl = qs("#marca");
+    const loadBank = () => {
+      const b = BANKS[qs("#banco").value];
+      const m = marcaEl.value.trim() || "a marca";
+      st.quiz = b.quiz(m).map((q) => ({ ...q, o: q.o.slice() }));
+      renderQ();
+    };
+    const renderQ = () => {
+      const n = +qs("#nq").value;
+      qs("#qlist").innerHTML = st.quiz.slice(0, Math.max(n, st.quiz.length)).map((q, i) => `
+        <div class="qedit" data-i="${i}">
+          <div class="qhead"><b>Pergunta ${i + 1}${i >= n ? " (fora do show)" : ""}</b><button class="link-btn del" data-i="${i}">remover</button></div>
+          <input class="qp" data-i="${i}" value="${esc(q.p)}">
+          <div class="opts">
+            ${q.o.map((o, j) => `<label><input type="radio" name="c${i}" ${q.c === j ? "checked" : ""} data-i="${i}" data-j="${j}" class="cr"><input class="qo" data-i="${i}" data-j="${j}" value="${esc(o)}"></label>`).join("")}
+          </div>
+        </div>`).join("");
+      qsa(".qp").forEach((el) => el.oninput = () => st.quiz[+el.dataset.i].p = el.value);
+      qsa(".qo").forEach((el) => el.oninput = () => st.quiz[+el.dataset.i].o[+el.dataset.j] = el.value);
+      qsa(".cr").forEach((el) => el.onchange = () => st.quiz[+el.dataset.i].c = +el.dataset.j);
+      qsa(".del").forEach((el) => el.onclick = () => { st.quiz.splice(+el.dataset.i, 1); renderQ(); });
+      qs("#go").disabled = !marcaEl.value.trim() || st.quiz.length < 2;
+    };
+    qs("#back").onclick = () => Router.landing();
+    qs("#banco").onchange = loadBank;
+    qs("#nq").onchange = renderQ;
+    marcaEl.oninput = () => { qs("#go").disabled = !marcaEl.value.trim() || st.quiz.length < 2; };
+    qs("#add-q").onclick = () => { st.quiz.push({ p: "Nova pergunta", o: ["Opção A", "Opção B", "Opção C", "Opção D"], c: 0 }); renderQ(); };
+    qs("#tg-reflex").onclick = (e) => { st.reflex = !st.reflex; e.currentTarget.classList.toggle("on", st.reflex); e.currentTarget.innerHTML = `<span class="em">⚡</span> Reflexo ${st.reflex ? "✓" : ""}`; };
+    qs("#tg-poll").onclick = (e) => { st.poll = !st.poll; e.currentTarget.classList.toggle("on", st.poll); e.currentTarget.innerHTML = `<span class="em">🗳</span> Votação ${st.poll ? "✓" : ""}`; };
+    qs("#go").onclick = () => {
+      ac();
+      const marca = marcaEl.value.trim();
+      const nq = +qs("#nq").value;
+      const bank = BANKS[qs("#banco").value];
+      const showName = `Arena ${marca}`;
+      this.cfgBrand = {
+        marca, c1: qs("#cor1").value, c2: qs("#cor2").value,
+        logoUrl: qs("#logo").value.trim(), showName,
+        slogan: qs("#slogan").value.trim() || `A experiência ${marca} que faz o público parar, participar e lembrar.`,
+      };
+      this.content = { locutor: locutorPack(marca, showName) };
+      this.roteiro = st.quiz.slice(0, nq).map((q) => ({ type: "quiz", q }));
+      if (st.reflex) this.roteiro.splice(Math.ceil(this.roteiro.length / 2), 0, { type: "reflex" });
+      if (st.poll) bank.polls(marca).forEach((q) => this.roteiro.push({ type: "poll", q }));
+      this.roteiro.push({ type: "rate" });
+      this.startRoom();
+    };
+    loadBank();
+  },
+
+  /* ---------- sala ---------- */
+  startRoom() {
+    this.code = newCode();
+    this.scores = {}; this.streaks = {}; this.names = {}; this.answers = {}; this.rxCount = {};
+    this.stats = { rounds: [], startedAt: 0 };
+    this.phase = "lobby"; this.ri = 0; this.reveal = null; this.paused = false;
+    applyTheme(this.cfgBrand.c1, this.cfgBrand.c2);
+    FX.ambient(this.cfgBrand.c1, this.cfgBrand.c2);
+    this.tr = makeTransport(this.code, { pid: "host", role: "host" });
+    this.tr.onMsg = (m) => this.onMsg(m);
+    this.tr.onPresence = () => { if (this.phase === "lobby") this.renderLobby(); };
+    this.tr.onReady = () => this.pushState();
+    if (!HAS_SUPA) this.bots = spawnBots(this.code, CFG.DEMO_BOTS || 6);
+    this.loopId = setInterval(() => this.tickLoop(), 250);
+    this.render();
+  },
+  exitRoom() {
+    clearInterval(this.loopId);
+    Object.values(this.timers).forEach(clearTimeout);
+    if (this.tr) this.tr.leave();
+    this.bots.forEach((b) => b.tr.leave());
+    this.bots = [];
+    try { window.speechSynthesis.cancel(); } catch (e) {}
+    Router.landing();
+  },
+
+  roster() {
+    const pres = this.tr ? this.tr.presenceList().filter((p) => p.role === "player") : [];
+    for (const p of pres) this.names[p.pid] = { name: p.name, avatar: p.avatar || "🎮" };
+    return Object.keys(this.names).map((pid) => ({
+      pid, ...this.names[pid],
+      score: this.scores[pid] || 0,
+      answered: !!(this.answers[this.ri] && this.answers[this.ri][pid]),
+    })).sort((a, b) => b.score - a.score);
+  },
+  leaderboard() {
+    return Object.keys(this.names)
+      .map((pid) => ({ pid, ...this.names[pid], score: this.scores[pid] || 0 }))
+      .sort((a, b) => b.score - a.score).slice(0, 10);
+  },
+
+  onMsg(m) {
+    if (m.type === "hello") { this.pushState(); return; }
+    if (m.type === "join") { this.names[m.pid] = { name: m.name, avatar: m.avatar }; if (this.phase === "lobby") this.renderLobby(); return; }
+    if (m.type === "rx") {
+      this.rxCount[m.emoji] = (this.rxCount[m.emoji] || 0) + 1;
+      FX.emojiDrop(m.emoji, 1);
+      return;
+    }
+    if (m.type === "answer") {
+      if (!this.answers[m.ri]) this.answers[m.ri] = {};
+      if (!this.answers[m.ri][m.pid]) {
+        this.answers[m.ri][m.pid] = m.a;
+        if (this.phase === "play" && m.ri === this.ri) this.updateAnsweredCounter();
+      }
+    }
+  },
+
+  pushState() {
+    if (!this.tr) return;
+    const r = this.roteiro[this.ri];
+    this.tr.send({
+      type: "state",
+      st: {
+        phase: this.phase, ri: this.ri, total: this.roteiro.length,
+        roundType: r ? r.type : "quiz", q: r && r.q ? r.q : null,
+        endsAt: this.endsAt, goAt: this.goAt, hostNow: Date.now(),
+        brand: { marca: this.cfgBrand.marca, c1: this.cfgBrand.c1, c2: this.cfgBrand.c2, showName: this.cfgBrand.showName },
+        reveal: this.reveal,
+      },
+    });
+  },
+
+  /* ---------- máquina de estados ---------- */
+  tickLoop() {
+    if (this.paused) return;
+    const now = Date.now();
+    if (this.phase === "count" && now >= this.endsAt) this.startPlay();
+    else if (this.phase === "play" && now >= this.endsAt) this.goReveal();
+    else if (this.phase === "reveal" && now >= this.endsAt) {
+      if (this.ri + 1 < this.roteiro.length) this.startCount(this.ri + 1);
+      else this.goPodium();
+    }
+    if (this.phase === "play") this.updateTimerBar();
+  },
+  start() {
+    this.stats.startedAt = Date.now();
+    speak(this.content.locutor.abertura);
+    this.startCount(0);
+  },
+  startCount(i) {
+    this.ri = i; this.phase = "count"; this.reveal = null;
+    const r = this.roteiro[i];
+    this.endsAt = Date.now() + T.COUNT;
+    this.goAt = r.type === "reflex" ? this.endsAt + 2500 + Math.random() * 3500 : 0;
+    SFX.countdown();
+    if (r.type === "rate") speak(this.content.locutor.rate);
+    else if (r.type === "reflex") speak(this.content.locutor.reflexo);
+    else if (i > 0) speak(this.content.locutor.rodadas[i % this.content.locutor.rodadas.length]);
+    this.pushState(); this.render();
+  },
+  startPlay() {
+    const r = this.roteiro[this.ri];
+    this.phase = "play";
+    if (r.type === "reflex") this.endsAt = this.goAt + T.RXWINDOW;
+    else if (r.type === "rate") this.endsAt = Date.now() + T.RATE;
+    else { this.endsAt = Date.now() + T.QUESTION; if (r.q) speak(r.q.p, 1.12); }
+    SFX.qStart();
+    this.pushState(); this.render();
+    if (r.type === "reflex") {
+      this.timers.go = setTimeout(() => {
+        const el = qs("#reflex-screen");
+        if (el) { el.classList.remove("wait"); el.classList.add("go"); qs("#reflex-title").textContent = "AGORA! TOQUE! ⚡"; SFX.go(); }
+      }, Math.max(0, this.goAt - Date.now()));
+    }
+  },
+  goReveal() {
+    const r = this.roteiro[this.ri];
+    const ans = this.answers[this.ri] || {};
+    const stat = { type: r.type, p: r.q ? r.q.p : null };
+    let rv = { type: r.type };
+
+    if (r.type === "quiz") {
+      const dist = [0, 0, 0, 0];
+      let hot = null, sumResp = 0, nResp = 0;
+      for (const [pid, a] of Object.entries(ans)) {
+        if (a.c >= 0 && a.c < 4) { dist[a.c]++; sumResp += clamp(T.QUESTION - (this.endsAt - a.at), 0, T.QUESTION); nResp++; }
+        if (a.c === r.q.c) {
+          const speed = clamp((this.endsAt - a.at) / T.QUESTION, 0, 1);
+          this.streaks[pid] = (this.streaks[pid] || 0) + 1;
+          const stk = this.streaks[pid];
+          this.scores[pid] = (this.scores[pid] || 0) + 500 + Math.round(500 * speed) + (stk >= 2 ? stk * 120 : 0);
+          if (stk >= 2 && (!hot || stk > hot.stk)) hot = { pid, stk };
+        } else this.streaks[pid] = 0;
+      }
+      const tot = dist.reduce((a, b) => a + b, 0);
+      rv = { ...rv, dist, correct: r.q.c };
+      if (hot && this.names[hot.pid]) showBanner(`🔥 ${this.names[hot.pid].name} está em chamas! ${hot.stk} seguidas`);
+      Object.assign(stat, { dist, respostas: tot, pctAcerto: tot ? Math.round((dist[r.q.c] / tot) * 100) : 0, tempoMedioMs: nResp ? Math.round(sumResp / nResp) : 0 });
+    }
+    if (r.type === "reflex") {
+      const times = [];
+      for (const [pid, a] of Object.entries(ans)) {
+        if (a.early) { this.scores[pid] = Math.max(0, (this.scores[pid] || 0) - 100); continue; }
+        if (typeof a.ms === "number") {
+          times.push({ pid, ms: a.ms, ...this.names[pid] });
+          this.scores[pid] = (this.scores[pid] || 0) + Math.max(100, 1100 - a.ms);
+        }
+      }
+      times.sort((a, b) => a.ms - b.ms);
+      rv = { ...rv, times: times.slice(0, 5) };
+      Object.assign(stat, { recordeMs: times[0] ? times[0].ms : null, recordista: times[0] ? times[0].name : null, participantes: times.length });
+    }
+    if (r.type === "poll") {
+      const dist = [0, 0, 0, 0];
+      for (const a of Object.values(ans)) if (a.c >= 0 && a.c < 4) dist[a.c]++;
+      for (const pid of Object.keys(ans)) this.scores[pid] = (this.scores[pid] || 0) + 100;
+      const tot = Math.max(1, dist.reduce((a, b) => a + b, 0));
+      rv = { ...rv, dist };
+      Object.assign(stat, { dist, opcoes: r.q.o, pct: dist.map((n) => Math.round((n / tot) * 100)) });
+    }
+    if (r.type === "rate") {
+      let sum = 0, n = 0;
+      for (const [pid, a] of Object.entries(ans)) {
+        if (a.c >= 1 && a.c <= 5) { sum += a.c; n++; }
+        this.scores[pid] = (this.scores[pid] || 0) + 50;
+      }
+      const avg = n ? Math.round((sum / n) * 10) / 10 : 0;
+      rv = { ...rv, avg, n };
+      Object.assign(stat, { avg, n });
+      SFX.stars();
+      speak(`A experiência ganhou nota ${String(avg).replace(".", " ponto ")}!`);
+    }
+    this.stats.rounds.push(stat);
+    rv.leaderboard = this.leaderboard();
+    this.reveal = rv;
+    this.phase = "reveal";
+    this.endsAt = Date.now() + T.REVEAL;
+    if (r.type !== "rate") SFX.reveal();
+    this.pushState(); this.render();
+  },
+  goPodium() {
+    this.phase = "podium"; this.endsAt = 0;
+    this.reveal = { type: "final", leaderboard: this.leaderboard() };
+    speak(this.content.locutor.podio);
+    const top = this.reveal.leaderboard;
+    if (top[0]) this.timers.champ = setTimeout(() => speak(`E o grande campeão é... ${top[0].name}!`), 4400);
+    this.pushState(); this.render();
+  },
+  skip() { this.endsAt = Date.now() - 1; },
+  togglePause() {
+    this.paused = !this.paused;
+    if (this.paused) this._pauseLeft = this.endsAt - Date.now();
+    else this.endsAt = Date.now() + Math.max(0, this._pauseLeft || 0);
+    this.renderTopbar();
+  },
+
+  /* ---------- renderização ---------- */
+  topbarHtml() {
+    const r = this.roteiro[this.ri];
+    const lbl = !r ? "" : r.type === "quiz" ? "🧠 Quiz" : r.type === "reflex" ? "⚡ Reflexo" : r.type === "poll" ? "🗳 Votação" : "⭐ Avaliação";
+    return `
+      <div class="topbar">
+        <span class="brand sg">T<em>3</em>i <span style="font-weight:500;color:var(--muted)">ARENA</span>
+          ${this.phase !== "lobby" ? `<span class="sub">${lbl} · sala ${this.code}${this.tr && this.tr.mode === "local" ? " · demo" : ""}</span>` : ""}
+        </span>
+        <div class="actions">
+          <button class="btn btn-mini" id="tb-voice">${VoiceSt.enabled ? "🎙 locutor" : "🎙 off"}</button>
+          <button class="btn btn-mini" id="tb-mute">${AudioSt.muted ? "🔇" : "🔊"}</button>
+          ${this.phase === "play" || this.phase === "reveal" ? `<button class="btn btn-mini" id="tb-pause">${this.paused ? "▶ retomar" : "⏸ pausar"}</button>` : ""}
+          ${this.phase === "play" ? `<button class="btn btn-mini" id="tb-skip">⏭ encerrar</button>` : ""}
+          <button class="btn btn-mini" id="tb-exit">Sair</button>
+        </div>
+      </div>`;
+  },
+  bindTopbar() {
+    const b = (id, fn) => { const el = qs(id); if (el) el.onclick = fn; };
+    b("#tb-voice", () => { VoiceSt.enabled = !VoiceSt.enabled; if (!VoiceSt.enabled) try { window.speechSynthesis.cancel(); } catch (e) {} this.renderTopbar(); });
+    b("#tb-mute", () => { AudioSt.muted = !AudioSt.muted; ac(); this.renderTopbar(); });
+    b("#tb-skip", () => this.skip());
+    b("#tb-pause", () => this.togglePause());
+    b("#tb-exit", () => this.exitRoom());
+  },
+  renderTopbar() {
+    const tb = qs(".topbar");
+    if (tb) { tb.outerHTML = this.topbarHtml(); this.bindTopbar(); }
+  },
+  render() {
+    if (this.phase === "lobby") return this.renderLobby();
+    const r = this.roteiro[this.ri];
+    let inner = "";
+    if (this.phase === "count") {
+      const lbl = r.type === "quiz" ? "🧠 Quiz" : r.type === "reflex" ? "⚡ Reflexo" : r.type === "poll" ? "🗳 Votação" : "⭐ Avaliação";
+      inner = `<div class="count"><span class="pill hot">${lbl} · prepara!</span><div class="num grad-text sg anim-zoom" id="cnum">3</div></div>`;
+    } else if (this.phase === "play") inner = this.playHtml(r);
+    else if (this.phase === "reveal") inner = this.revealHtml(r);
+    else if (this.phase === "podium") inner = this.podiumHtml();
+    app.innerHTML = this.topbarHtml() + `<div class="stage"><div class="stage-inner">${inner}</div></div>`;
+    this.bindTopbar();
+    if (this.phase === "count") {
+      clearInterval(this.timers.cn);
+      this.timers.cn = setInterval(() => {
+        const el = qs("#cnum");
+        if (!el) return clearInterval(this.timers.cn);
+        const n = Math.max(1, Math.ceil((this.endsAt - Date.now()) / 1100));
+        if (el.textContent !== String(n)) { el.textContent = n; el.classList.remove("anim-zoom"); void el.offsetWidth; el.classList.add("anim-zoom"); }
+      }, 80);
+    }
+    if (this.phase === "podium") this.runPodiumSeq();
+  },
+
+  renderLobby() {
+    if (this.phase !== "lobby") return;
+    const b = this.cfgBrand;
+    const roster = this.roster();
+    app.innerHTML = this.topbarHtml() + `
+      <div class="stage"><div class="stage-inner lobby">
+        <div class="logo-row">
+          ${b.logoUrl ? `<img class="logo-img" src="${esc(b.logoUrl)}" alt="">` : `<span class="mono">${monogram(b.marca)}</span>`}
+          <span class="pill">Arena aberta</span>
+        </div>
+        <h1 class="grad-text">${esc(b.showName)}</h1>
+        <p class="slogan">${esc(b.slogan)}</p>
+        <div class="join-row">
+          <div>
+            <p class="hint">Digite o código no celular</p>
+            <div class="code">${this.code.split("").map((c, i) => `<span class="anim-pop" style="animation-delay:${i * 0.08}s">${c}</span>`).join("")}</div>
+          </div>
+          <div style="display:flex;flex-direction:column;align-items:center">
+            <div class="qr" id="qr"></div>
+            <span class="qr-hint">ou escaneie e entre direto 📱</span>
+          </div>
+        </div>
+        <div class="players" id="players"></div>
+        <button class="btn btn-primary" id="start" ${roster.length ? "" : "disabled"}>Começar o show · ${roster.length} jogador${roster.length === 1 ? "" : "es"} 🚀</button>
+      </div></div>`;
+    this.bindTopbar();
+    qs("#players").innerHTML = roster.length
+      ? roster.map((p) => `<span class="chip">${p.avatar} ${esc(p.name)}</span>`).join("")
+      : `<span style="color:var(--muted);font-size:15px">Aguardando jogadores...</span>`;
+    qs("#start").onclick = () => { ac(); this.start(); };
+    try {
+      if (window.QRCode) new window.QRCode(qs("#qr"), { text: location.href, width: 132, height: 132, colorDark: "#0D0E12", colorLight: "#FFFFFF" });
+      else qs("#qr").parentElement.style.display = "none";
+    } catch (e) { qs("#qr").parentElement.style.display = "none"; }
+  },
+
+  playHtml(r) {
+    if (r.type === "reflex") {
+      const go = Date.now() >= this.goAt;
+      return `<div class="reflex ${go ? "go" : "wait"}" id="reflex-screen">
+        <h1 class="sg" id="reflex-title">${go ? "AGORA! TOQUE! ⚡" : "ESPERA O VERDE..."}</h1>
+        <p id="reflex-sub">Quem tocar antes do verde perde pontos 👀</p></div>`;
+    }
+    if (r.type === "rate") {
+      return `<div style="max-width:760px;margin:0 auto">
+        <span class="pill hot">⭐ Avaliação da experiência</span>
+        <h1 class="sg" style="font-size:clamp(28px,4.5vw,54px);margin:22px 0 14px;line-height:1.15">De 1 a 5 estrelas, o que você achou?</h1>
+        <div style="font-size:clamp(40px,7vw,70px);letter-spacing:8px;margin-bottom:20px">⭐⭐⭐⭐⭐</div>
+        <p style="color:var(--muted);font-size:16px">Vote no celular · <span id="anscount">0</span> avaliaram</p>
+        <div class="timer" style="max-width:460px;margin:22px auto 0"><i id="tbar" style="width:100%"></i></div></div>`;
+    }
+    const total = this.roteiro.filter((x) => x.type === "quiz").length;
+    const qn = this.roteiro.slice(0, this.ri + 1).filter((x) => x.type === "quiz").length;
+    return `<div class="qhost">
+      <div class="meta">
+        <span class="pill">${r.type === "poll" ? "🗳 Votação da plateia" : `Pergunta ${qn} / ${total}`}</span>
+        <span class="pill hot"><span id="anscount">0</span> / ${this.roster().length} responderam</span>
+      </div>
+      <div class="timer" id="timerwrap"><i id="tbar" style="width:100%"></i></div>
+      <h1>${esc(r.q.p)}</h1>
+      <div class="optgrid">
+        ${r.q.o.map((o, i) => `<div class="opt opt-${i}" style="animation-delay:${i * 0.07}s"><span class="shape">${OPT[i].shape}</span><span class="txt">${esc(o)}</span></div>`).join("")}
+      </div></div>`;
+  },
+  updateAnsweredCounter() {
+    const el = qs("#anscount");
+    if (el) el.textContent = Object.keys(this.answers[this.ri] || {}).length;
+  },
+  updateTimerBar() {
+    const bar = qs("#tbar");
+    if (!bar) return;
+    const r = this.roteiro[this.ri];
+    const dur = r.type === "rate" ? T.RATE : r.type === "reflex" ? T.RXWINDOW : T.QUESTION;
+    const pct = clamp(((this.endsAt - Date.now()) / dur) * 100, 0, 100);
+    bar.style.width = pct + "%";
+    const w = qs("#timerwrap");
+    if (w) w.classList.toggle("low", pct < 25);
+    if (r.type !== "reflex" && pct < 25) {
+      const sec = Math.ceil((this.endsAt - Date.now()) / 1000);
+      if (sec !== this._lastTick && sec > 0) { this._lastTick = sec; SFX.tick(); }
+    }
+  },
+
+  revealHtml(r) {
+    const rv = this.reveal;
+    if (rv.type === "rate") {
+      return `<div><span class="pill hot">⭐ Nota da experiência</span>
+        <div class="rate-big grad-text sg anim-zoom">${rv.avg.toFixed(1)}</div>
+        <div class="rate-stars">${"⭐".repeat(Math.round(rv.avg) || 1)}</div>
+        <p style="color:var(--muted);font-size:16px">${rv.n} avaliações do público, ao vivo</p></div>`;
+    }
+    if (rv.type === "reflex") {
+      return `<div><span class="pill hot">⚡ Reflexo · os mais rápidos</span>
+        <div class="rxlist">
+          ${rv.times.length ? rv.times.map((t, i) => `<div class="rxrow ${i === 0 ? "first" : ""}" style="animation-delay:${i * 0.12}s">
+            <span class="nm">${i === 0 ? "⚡" : (i + 1) + "º"} ${t.avatar || ""} ${esc(t.name || "")}</span><span class="ms">${t.ms} ms</span></div>`).join("")
+          : `<p style="color:var(--muted)">Ninguém tocou a tempo 😅</p>`}
+        </div></div>`;
+    }
+    const isPoll = rv.type === "poll";
+    const totV = Math.max(1, rv.dist.reduce((a, b) => a + b, 0));
+    const maxD = Math.max(1, ...rv.dist);
+    const lb = rv.leaderboard || [];
+    return `<div class="reveal">
+      <div style="text-align:center"><span class="pill">${isPoll ? "🗳 A plateia decidiu" : "Resultado"}</span></div>
+      <h2 class="sg">${esc(r.q.p)}</h2>
+      <div class="grid2">
+        <div class="bars">
+          ${r.q.o.map((o, i) => {
+            const isC = !isPoll && i === rv.correct;
+            const n = rv.dist[i];
+            return `<div class="bar-row ${isPoll || isC ? "" : "dim"}">
+              <div class="bh"><span class="lbl"><span style="color:${OPT[i].color};margin-right:8px">${OPT[i].shape}</span>${esc(o)} ${isC ? "✓" : ""}</span>
+              <b class="sg" style="color:${isC ? "var(--ok)" : "var(--muted)"}">${isPoll ? Math.round((n / totV) * 100) + "%" : n}</b></div>
+              <div class="track"><i style="width:${(n / maxD) * 100}%;min-width:${n ? 12 : 0}px;background:${isC ? "var(--ok)" : OPT[i].color}"></i></div></div>`;
+          }).join("")}
+          ${isPoll ? `<p style="color:var(--muted);font-size:13.5px">Pesquisa ao vivo com o público · 100 pts de participação 🙌</p>` : ""}
+        </div>
+        <div class="card lb"><div class="lb-title sg">🏆 Ranking</div>
+          ${lb.slice(0, 6).map((p, i) => `<div class="lb-row ${i === 0 ? "first" : ""}">
+            <span style="font-weight:${i === 0 ? 700 : 500}">${i + 1}º ${p.avatar} ${esc(p.name)}</span><b style="color:${i === 0 ? "var(--c1l)" : "var(--muted)"}">${p.score}</b></div>`).join("")}
+        </div>
+      </div></div>`;
+  },
+
+  podiumHtml() {
+    const top = this.reveal.leaderboard || [];
+    const slot = (p, cls, medal, n, h) => `
+      <div class="pod ${cls}" data-h="${h}" style="--h:${h}px;visibility:${p ? "visible" : "hidden"}">
+        <div class="who"><span class="medal">${medal}</span><span class="nm">${p ? p.avatar + " " + esc(p.name) : ""}</span><span class="pts">${p ? p.score + " pts" : ""}</span></div>
+        <div class="col sg">${n}</div>
+      </div>`;
+    return `<div class="podium">
+      <span class="pill hot">Fim de jogo</span>
+      <h1 class="sg">Campeões <span class="grad-text">${esc(this.cfgBrand.marca)}</span></h1>
+      <div class="pod-row">
+        ${slot(top[1], "silver", "🥈", "2", 150)}
+        ${slot(top[0], "gold", "🥇", "1", 205)}
+        ${slot(top[2], "bronze", "🥉", "3", 115)}
+      </div>
+      <div class="runners">${top.slice(3, 8).map((p, i) => `<span>${i + 4}º ${p.avatar} ${esc(p.name)} · ${p.score}</span>`).join("")}</div>
+      <div><button class="btn btn-ghost" id="btn-report" style="opacity:0;transition:opacity .4s">📊 Relatório da ativação</button></div>
+    </div>`;
+  },
+  runPodiumSeq() {
+    SFX.drum();
+    const show = (cls, delay, snd) => setTimeout(() => {
+      const el = qs(".pod." + cls);
+      if (el) el.classList.add("show");
+      if (snd) snd();
+    }, delay);
+    show("bronze", 1200, SFX.reveal);
+    show("silver", 2800, () => { SFX.reveal(); SFX.drum(); });
+    show("gold", 4600, () => {
+      SFX.fanfare();
+      FX.fireworks([this.cfgBrand.c1, this.cfgBrand.c2, "#FFD84D", "#FFFFFF"], 8000);
+      const b = qs("#btn-report");
+      if (b) { b.style.opacity = "1"; b.onclick = () => this.renderReport(); }
+    });
+  },
+
+  /* ---------- relatório ---------- */
+  buildReport() {
+    const s = this.stats;
+    const nPart = Object.keys(this.names).length;
+    const quiz = s.rounds.filter((r) => r.type === "quiz");
+    const respostas = quiz.reduce((a, r) => a + (r.respostas || 0), 0);
+    const acerto = quiz.length ? Math.round(quiz.reduce((a, r) => a + (r.pctAcerto || 0), 0) / quiz.length) : 0;
+    const dificil = quiz.slice().sort((a, b) => (a.pctAcerto || 0) - (b.pctAcerto || 0))[0] || null;
+    const tempo = quiz.length ? Math.round(quiz.reduce((a, r) => a + (r.tempoMedioMs || 0), 0) / quiz.length / 100) / 10 : 0;
+    const reflex = s.rounds.find((r) => r.type === "reflex") || null;
+    const polls = s.rounds.filter((r) => r.type === "poll");
+    const rate = s.rounds.find((r) => r.type === "rate") || null;
+    const rxTotal = Object.values(this.rxCount).reduce((a, b) => a + b, 0);
+    const topEmoji = Object.entries(this.rxCount).sort((a, b) => b[1] - a[1])[0] || null;
+    const durMin = s.startedAt ? Math.max(1, Math.round((Date.now() - s.startedAt) / 60000)) : 0;
+    return { nPart, respostas, acerto, dificil, tempo, reflex, polls, rate, rxTotal, topEmoji, durMin, top: this.leaderboard().slice(0, 3) };
+  },
+  reportText(r) {
+    const L = [
+      `📊 Relatório · ${this.cfgBrand.showName}`,
+      `Duração: ${r.durMin} min ao vivo`, "",
+      `• Participantes: ${r.nPart} (todos com cadastro = leads)`,
+      `• Respostas coletadas: ${r.respostas}`,
+      `• Taxa média de acerto: ${r.acerto}%`,
+      `• Tempo médio de resposta: ${r.tempo}s`,
+      r.dificil ? `• Pergunta mais difícil: "${r.dificil.p}" (${r.dificil.pctAcerto}% de acerto)` : null,
+      r.reflex && r.reflex.recordeMs ? `• Recorde de reflexo: ${r.reflex.recordeMs} ms (${r.reflex.recordista})` : null,
+      `• Reações do público no telão: ${r.rxTotal}`,
+      r.rate ? `• Avaliação da experiência: ${r.rate.avg.toFixed(1)} de 5 (${r.rate.n} votos)` : null,
+    ].filter(Boolean);
+    r.polls.forEach((p) => L.push(`• Pesquisa "${p.p}": ` + p.opcoes.map((o, i) => `${o} ${p.pct[i]}%`).join(" · ")));
+    L.push("", "🏆 Pódio: " + r.top.map((t, i) => `${i + 1}º ${t.name} (${t.score})`).join(" · "));
+    return L.join("\n");
+  },
+  renderReport() {
+    const r = this.buildReport();
+    const kpi = (k, v, d, i) => `<div class="card kpi" style="animation-delay:${i * 0.06}s"><div class="k">${k}</div><div class="v sg">${v}</div><div class="d">${d}</div></div>`;
+    app.innerHTML = this.topbarHtml() + `
+      <div class="stage"><div class="stage-inner report">
+        <div class="rhead">
+          <div><span class="pill hot">📊 Relatório da ativação</span>
+            <h1 class="sg">${esc(this.cfgBrand.showName)}</h1>
+            <p class="rsub">${r.durMin} min de show ao vivo · dados coletados em tempo real</p></div>
+          <div class="actions">
+            <button class="btn btn-primary" style="font-size:14px;padding:12px 22px" id="rp-copy">Copiar pro cliente</button>
+            <button class="btn btn-ghost" style="font-size:14px;padding:12px 20px" id="rp-csv">⬇ Leads CSV</button>
+            <button class="btn btn-mini" id="rp-back">← Pódio</button>
+          </div>
+        </div>
+        <div class="kpis">
+          ${kpi("Participantes", r.nPart, "leads qualificados no relatório", 0)}
+          ${kpi("Respostas coletadas", r.respostas, "interações registradas no quiz", 1)}
+          ${kpi("Taxa média de acerto", r.acerto + "%", "engajamento com o conteúdo", 2)}
+          ${kpi("Tempo médio de resposta", r.tempo + "s", "velocidade de reação do público", 3)}
+          ${kpi("Reações no telão", r.rxTotal + (r.topEmoji ? " " + r.topEmoji[0] : ""), "energia da plateia em tempo real", 4)}
+          ${kpi("Avaliação da experiência", r.rate ? "⭐ " + r.rate.avg.toFixed(1) : "—", r.rate ? r.rate.n + " avaliações ao vivo" : "sem avaliações", 5)}
+        </div>
+        <div class="insights">
+          <div class="card insight"><div class="t">Insights do conteúdo</div>
+            <p>${r.dificil ? `Pergunta mais difícil: <b>"${esc(r.dificil.p)}"</b> (${r.dificil.pctAcerto}% de acerto). Ótimo gancho de conteúdo pra marca.` : "Sem dados de quiz."}</p>
+            ${r.reflex && r.reflex.recordeMs ? `<p>⚡ Recorde de reflexo: <b>${r.reflex.recordeMs} ms</b> (${esc(r.reflex.recordista)}).</p>` : ""}
+          </div>
+          <div class="card insight"><div class="t">Pesquisa ao vivo</div>
+            ${r.polls.length ? r.polls.map((p) => `<p style="font-weight:600;font-size:13.5px;margin-bottom:6px">${esc(p.p)}</p>` +
+              p.opcoes.map((o, j) => `<div class="pollbar"><span class="o">${esc(o)}</span><div class="tr"><i style="width:${p.pct[j]}%"></i></div><b>${p.pct[j]}%</b></div>`).join("")
+            ).join("") : `<p style="color:var(--muted)">Sem votações nesta sessão.</p>`}
+          </div>
+        </div>
+        <p class="foot">Cada participante entrou com cadastro: esta base é o relatório de leads da marca. Dados e inteligência, pilar T3i.</p>
+      </div></div>`;
+    this.bindTopbar();
+    qs("#rp-back").onclick = () => this.render();
+    qs("#rp-copy").onclick = (e) => {
+      navigator.clipboard.writeText(this.reportText(r));
+      e.currentTarget.textContent = "Copiado ✓";
+      setTimeout(() => { const b = qs("#rp-copy"); if (b) b.textContent = "Copiar pro cliente"; }, 2000);
+    };
+    qs("#rp-csv").onclick = async (e) => {
+      const n = await Leads.exportCsv(this.code, this.cfgBrand.marca);
+      e.currentTarget.textContent = `⬇ ${n} leads exportados`;
+    };
+  },
+};
+/* ================================================================ JOGADOR (CELULAR) ================================================================ */
+
+const Player = {
+  code: "", tr: null, pid: "", name: "", avatar: "😎",
+  st: null, clockOffset: 0, myAnswer: null, tooEarly: false, lastRi: -1,
+  answers: {}, lastRxSend: 0, timers: {},
+
+  renderJoin(prefCode) {
+    applyTheme(CFG.BRAND_DEFAULT.cor1, CFG.BRAND_DEFAULT.cor2);
+    FX.stopAmbient();
+    app.innerHTML = `
+      <div class="stage"><div class="stage-inner join">
+        <div class="jhead">
+          <div class="lg">T<span style="color:var(--c1)">3</span>i ARENA</div>
+          <p>Entre com o código do telão</p>
+        </div>
+        <div class="col" style="display:flex;flex-direction:column;gap:12px">
+          <input class="inp inp-code" id="code" maxlength="4" placeholder="CÓDIGO" value="${esc(prefCode || "")}" autocomplete="off">
+          <input class="inp inp-name" id="name" maxlength="14" placeholder="Seu nome">
+          <input class="inp inp-name" id="email" type="email" placeholder="Seu e-mail" style="font-size:15px">
+          <input class="inp inp-name" id="phone" type="tel" placeholder="WhatsApp (opcional)" style="font-size:15px">
+          <label class="lgpd"><input type="checkbox" id="optin" checked>
+            <span>Aceito receber novidades da marca por e-mail/WhatsApp. Dados tratados conforme a LGPD.</span></label>
+          <div class="avgrid" id="avatars">${AVATARS.map((a) => `<button data-a="${a}" class="${a === "😎" ? "sel" : ""}">${a}</button>`).join("")}</div>
+          <button class="btn btn-primary" id="join" style="width:100%">Entrar na arena 🎮</button>
+          <p class="err-msg hidden" id="err"></p>
+          <button class="btn btn-mini" id="back" style="align-self:center">← voltar</button>
+        </div>
+      </div></div>`;
+    qsa("#avatars button").forEach((b) => b.onclick = () => {
+      qsa("#avatars button").forEach((x) => x.classList.remove("sel"));
+      b.classList.add("sel"); this.avatar = b.dataset.a; vibrate(20);
+    });
+    qs("#back").onclick = () => Router.landing();
+    qs("#code").oninput = (e) => e.target.value = e.target.value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4);
+    qs("#join").onclick = () => this.join();
+  },
+
+  async join() {
+    const code = qs("#code").value.trim();
+    const name = qs("#name").value.trim();
+    const email = qs("#email").value.trim();
+    const err = qs("#err");
+    if (code.length !== 4 || !name) { err.textContent = "Preencha o código de 4 letras e seu nome."; err.classList.remove("hidden"); return; }
+    ac();
+    this.code = code; this.name = name.slice(0, 14); this.pid = rid();
+    Leads.save(code, { name: this.name, email, phone: qs("#phone").value.trim(), optin: qs("#optin").checked });
+    this.tr = makeTransport(code, { pid: this.pid, role: "player", name: this.name, avatar: this.avatar });
+    this.tr.onMsg = (m) => this.onMsg(m);
+    this.tr.onReady = () => {
+      this.tr.send({ type: "join", pid: this.pid, name: this.name, avatar: this.avatar });
+      this.tr.send({ type: "hello", pid: this.pid });
+    };
+    vibrate(60);
+    this.st = null; this.answers = {}; this.lastRi = -1;
+    this.render();
+    /* se em 4s não chegar estado, provavelmente a sala não existe */
+    clearTimeout(this.timers.nf);
+    this.timers.nf = setTimeout(() => {
+      if (!this.st) {
+        this.tr.leave();
+        this.renderJoin(code);
+        const e2 = qs("#err");
+        e2.textContent = "Sala não encontrada. Confere o código no telão.";
+        e2.classList.remove("hidden");
+        qs("#name").value = name;
+      }
+    }, 4000);
+  },
+
+  onMsg(m) {
+    if (m.type !== "state") return;
+    const st = m.st;
+    this.clockOffset = (st.hostNow || Date.now()) - Date.now();
+    const first = !this.st;
+    this.st = st;
+    if (first) applyTheme(st.brand.c1, st.brand.c2);
+    if (st.ri !== this.lastRi) {
+      this.lastRi = st.ri;
+      this.myAnswer = null; this.tooEarly = false;
+      clearTimeout(this.timers.go);
+      if (st.roundType === "reflex" && st.goAt) {
+        const wait = Math.max(0, st.goAt - (Date.now() + this.clockOffset));
+        this.timers.go = setTimeout(() => {
+          const el = qs("#p-reflex");
+          if (el && this.myAnswer === null) {
+            el.classList.remove("wait"); el.classList.add("go");
+            el.textContent = "TOQUE AGORA! ⚡"; SFX.go(); vibrate(120);
+          }
+        }, wait);
+      }
+    }
+    this.render();
+    if (st.phase === "reveal" && st.reveal && st.reveal.type === "quiz" && this.myAnswer !== null && this.myAnswer >= 0 && !this._fb) {
+      this._fb = true;
+      if (this.myAnswer === st.reveal.correct) { SFX.right(); vibrate([50, 40, 90]); }
+      else { SFX.wrong(); vibrate(150); }
+    }
+    if (st.phase !== "reveal") this._fb = false;
+  },
+
+  hostNow() { return Date.now() + this.clockOffset; },
+
+  answer(payload) {
+    this.tr.send({ type: "answer", pid: this.pid, ri: this.st.ri, a: payload });
+    this.answers[this.st.ri] = payload;
+  },
+  sendRx(emoji) {
+    const now = Date.now();
+    if (now - this.lastRxSend < 1100) return;
+    this.lastRxSend = now;
+    this.tr.send({ type: "rx", pid: this.pid, emoji });
+    vibrate(25); SFX.pop();
+  },
+
+  render() {
+    const st = this.st;
+    const marca = st ? st.brand.marca : "";
+    /* ---- card final ---- */
+    if (st && st.phase === "podium") {
+      const lb = (st.reveal && st.reveal.leaderboard) || [];
+      const idx = lb.findIndex((p) => p.pid === this.pid);
+      const pos = idx >= 0 ? idx + 1 : null;
+      const medal = pos === 1 ? "🥇" : pos === 2 ? "🥈" : pos === 3 ? "🥉" : "🏁";
+      const tag = "#Arena" + marca.replace(/\s+/g, "");
+      app.innerHTML = `
+        <div class="sharewrap">
+          <div class="sharecard">
+            <div class="mono sg">${monogram(marca)}</div>
+            <div class="show sg">${esc(st.brand.showName || "Arena " + marca)}</div>
+            <div class="medal">${medal}</div>
+            <div class="av">${this.avatar}</div>
+            <div class="nm sg">${esc(this.name)}</div>
+            ${pos ? `<div class="pos sg">${pos}º</div><div class="pts sg">${lb[idx].score} pontos</div>` : `<div class="pos sg" style="font-size:22px">Joguei ao vivo!</div>`}
+            <div class="tag sg">${tag}</div>
+          </div>
+          <p class="share-hint sg">📸 Printa e posta no story!</p>
+        </div>`;
+      return;
+    }
+    /* ---- reflexo fullscreen ---- */
+    if (st && st.phase === "play" && st.roundType === "reflex") {
+      const go = this.hostNow() >= st.goAt;
+      let cls = "wait", txt = "espera o verde...";
+      if (this.myAnswer !== null) { cls = this.tooEarly ? "early" : "hit"; txt = this.tooEarly ? "😬 cedo demais! -100" : "⚡ " + this.myAnswer + " ms"; }
+      else if (go) { cls = "go"; txt = "TOQUE AGORA! ⚡"; }
+      app.innerHTML = `<button class="reflex ${cls}" id="p-reflex" style="border:none;cursor:pointer"><h1 class="sg" style="pointer-events:none">${txt}</h1></button>`;
+      qs("#p-reflex").onpointerdown = () => {
+        if (this.myAnswer !== null) return;
+        if (this.hostNow() < st.goAt) {
+          this.tooEarly = true; this.myAnswer = -1;
+          vibrate([60, 60, 60]); SFX.wrong();
+          this.answer({ early: true, at: Date.now() });
+        } else {
+          const ms = Math.max(0, Math.round(this.hostNow() - st.goAt));
+          this.myAnswer = ms;
+          vibrate(80); SFX.right();
+          this.answer({ ms, at: Date.now() });
+        }
+        this.render();
+      };
+      return;
+    }
+    /* ---- demais telas ---- */
+    let body = "";
+    const center = (em, ti, su, good) => `<div class="center"><div class="em">${em}</div><div class="ti sg ${good ? "good" : ""}">${ti}</div><div class="su">${su}</div></div>`;
+    if (!st || st.phase === "lobby") {
+      body = center(this.avatar, "Você está dentro!", "Olha pro telão, o show vai começar...");
+    } else if (st.phase === "count") {
+      const t = st.roundType === "reflex" ? ["⚡", "Modo Reflexo!", "Toque SÓ quando a tela ficar verde"]
+        : st.roundType === "rate" ? ["⭐", "Avaliação!", "Dê sua nota pra experiência"]
+        : ["🧠", "Prepara!", "A pergunta vem aí..."];
+      body = center(t[0], t[1], t[2]);
+    } else if (st.phase === "play" && st.roundType === "rate") {
+      body = this.myAnswer === null
+        ? `<div class="center">
+            <p class="qphone">O que você achou da experiência ${esc(marca)}?</p>
+            <div class="stars">${[1, 2, 3, 4, 5].map((s) => `<button data-s="${s}">⭐</button>`).join("")}</div>
+            <p style="color:var(--muted);font-size:13px;margin-top:14px">toque na quantidade de estrelas · +50 pts</p></div>`
+        : center("⭐".repeat(clamp(this.myAnswer, 1, 5)), "Valeu!", "Sua nota entrou no telão.", true);
+    } else if (st.phase === "play") {
+      body = this.myAnswer === null
+        ? `<div>
+            <p class="qmeta">${st.roundType === "poll" ? "🗳 Vote!" : "Responda!"}</p>
+            <p class="qphone">${esc(st.q ? st.q.p : "Olha o telão!")}</p>
+            <div class="padgrid">${OPT.map((o, i) => `<button class="pad pad-${i}" data-i="${i}"><span class="shape">${o.shape}</span>${st.q ? `<span class="txt">${esc(st.q.o[i])}</span>` : ""}</button>`).join("")}</div>
+          </div>`
+        : center("⚡", "Enviado!", "Quanto mais rápido, mais pontos. Olha o telão.");
+    } else if (st.phase === "reveal") {
+      const rv = st.reveal;
+      const lb = (rv && rv.leaderboard) || [];
+      const idx = lb.findIndex((p) => p.pid === this.pid);
+      const rank = idx >= 0 ? { pos: idx + 1, score: lb[idx].score } : null;
+      if (!rv) body = center("👀", "Olha o telão!", "");
+      else if (rv.type === "rate") body = center("⭐", "Nota do público: " + (rv.avg ? rv.avg.toFixed(1) : "..."), "Prepara pro pódio!", true);
+      else if (rv.type === "poll") body = center("🗳", "+100 pts", rank ? `Você está em ${rank.pos}º` : "A plateia decidiu!", true);
+      else if (rv.type === "reflex") {
+        const mine = this.answers[st.ri];
+        body = mine && typeof mine.ms === "number"
+          ? center("⚡", mine.ms + " ms", rank ? `Você está em ${rank.pos}º com ${rank.score} pts` : "Reflexo registrado!", true)
+          : center(mine && mine.early ? "😬" : "⏱", mine && mine.early ? "Cedo demais!" : "Não deu dessa vez", "Bora na próxima!");
+      } else {
+        const right = this.myAnswer !== null && this.myAnswer >= 0 && this.myAnswer === rv.correct;
+        const fr = right ? FRASES_CERTO[st.ri % FRASES_CERTO.length] : FRASES_ERRADO[st.ri % FRASES_ERRADO.length];
+        body = this.myAnswer === null
+          ? center("⏱", "Tempo esgotado", "Prepara pra próxima!")
+          : right
+            ? center("✅", fr, rank ? `${rank.pos}º lugar · ${rank.score} pts` : "Pontos garantidos!", true)
+            : center("❌", fr, rank ? `Você está em ${rank.pos}º · dá pra virar!` : "Bora na próxima!");
+      }
+    }
+    const showRx = st && !(st.phase === "play" && (st.roundType === "reflex" || st.roundType === "rate"));
+    app.innerHTML = `
+      <div class="phone">
+        <div class="phead"><span class="me">${this.avatar} ${esc(this.name)}</span><span class="room">Sala ${this.code}</span></div>
+        <div class="pbody">${body}</div>
+        ${showRx ? `<div class="rxbar">${RX_EMOJIS.map((e) => `<button data-e="${e}">${e}</button>`).join("")}</div>` : ""}
+      </div>`;
+    qsa(".pad").forEach((b) => b.onclick = () => {
+      if (this.myAnswer !== null || !this.st || this.st.phase !== "play") return;
+      this.myAnswer = +b.dataset.i;
+      vibrate(40); SFX.pop();
+      this.answer({ c: this.myAnswer, at: Date.now() });
+      this.render();
+    });
+    qsa(".stars button").forEach((b) => b.onclick = () => {
+      if (this.myAnswer !== null) return;
+      this.myAnswer = +b.dataset.s;
+      vibrate([30, 30, 30]); SFX.stars();
+      this.answer({ c: this.myAnswer, at: Date.now() });
+      this.render();
+    });
+    qsa(".rxbar button").forEach((b) => b.onclick = () => this.sendRx(b.dataset.e));
+  },
+};
+
+/* ================================================================ ROUTER / BOOT ================================================================ */
+
+const Router = {
+  landing() {
+    applyTheme(CFG.BRAND_DEFAULT.cor1, CFG.BRAND_DEFAULT.cor2);
+    FX.stopAmbient();
+    app.innerHTML = `
+      <div class="stage"><div class="stage-inner landing">
+        <div class="eyebrow sg">T3i EXPERIENCE APRESENTA</div>
+        <h1 class="grad-text sg">ARENA</h1>
+        <p>Game show ao vivo com a identidade da marca: locutor com voz, quiz, reflexo, votação, chuva de emojis, avaliação por estrelas e relatório de métricas.</p>
+        <div class="icons">🎙 🧠 ⚡ 🗳 ⭐ 📊</div>
+        <div class="btns">
+          <button class="btn btn-primary" id="go-host">🖥️ Sou o telão · montar o show</button>
+          <button class="btn btn-ghost" id="go-player">📱 Entrar pelo celular</button>
+        </div>
+        ${HAS_SUPA
+          ? `<p class="note">Modo produção · Supabase Realtime conectado</p>`
+          : `<p class="warn">Modo demonstração: sem Supabase no config.js, o show roda nesta tela com jogadores virtuais. Configure o Supabase pra jogar com celulares de verdade.</p>`}
+      </div></div>`;
+    qs("#go-host").onclick = () => { ac(); Host.renderSetup(); };
+    qs("#go-player").onclick = () => { ac(); Player.renderJoin(""); };
+  },
+};
+
+(function boot() {
+  try { window.speechSynthesis.getVoices(); } catch (e) {}
+  const params = new URLSearchParams(location.search);
+  const joinCode = (params.get("sala") || "").toUpperCase();
+  if (joinCode && joinCode.length === 4) Player.renderJoin(joinCode);
+  else Router.landing();
+})();
