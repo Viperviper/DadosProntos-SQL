@@ -300,6 +300,17 @@ input,select,textarea{font-family:'Inter Tight',sans-serif}
 .sharecard .tag{margin-top:18px;font-family:'Space Grotesk';font-weight:700;font-size:15px;opacity:.9}
 .share-hint{position:relative;color:rgba(255,255,255,.85);font-size:14.5px;margin-top:18px;font-family:'Space Grotesk';font-weight:600}
 
+/* ---------- painel do operador ---------- */
+.oppanel{max-width:430px;margin:0 auto;width:100%;min-height:100vh;padding:16px;display:flex;flex-direction:column;gap:12px}
+.oppanel .ophead{padding:14px 16px}
+.opgrid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.opgrid .opbig{grid-column:1/-1;font-size:16px;padding:14px}
+.opbtn{font-size:13px;padding:12px 8px}
+.oprx{display:flex;gap:8px;flex-wrap:wrap}
+.oprx button{font-size:22px;width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:var(--panel)}
+.oproster{display:flex;flex-direction:column;gap:6px;max-height:320px;overflow-y:auto}
+.oprow{display:flex;justify-content:space-between;align-items:center;font-size:14px;padding:6px 8px;border-radius:10px;background:rgba(0,0,0,.18)}
+
 /* ---------- responsivo ---------- */
 @media(max-width:820px){
   .reveal .grid2{grid-template-columns:1fr}

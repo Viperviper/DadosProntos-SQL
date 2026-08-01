@@ -601,7 +601,7 @@ const Host = {
   /* ---------- sala ---------- */
   startRoom() {
     this.code = newCode();
-    this.scores = {}; this.streaks = {}; this.names = {}; this.answers = {}; this.rxCount = {};
+    this.scores = {}; this.streaks = {}; this.names = {}; this.answers = {}; this.rxCount = {}; this.banned = {};
     this.stats = { rounds: [], startedAt: 0 };
     this.phase = "lobby"; this.ri = 0; this.reveal = null; this.paused = false;
     applyTheme(this.cfgBrand.c1, this.cfgBrand.c2);
@@ -612,6 +612,12 @@ const Host = {
     this.tr.onReady = () => this.pushState();
     this.tr.onDown = () => showBanner("📶 Telão reconectando, o show continua...", 4000);
     this.tr.onReconnect = () => { showBanner("✅ Telão reconectado", 2500); this.pushState(); };
+    /* painel do operador: janela separada conversando por BroadcastChannel */
+    this.opConnected = false;
+    try {
+      this.op = new BroadcastChannel("t3i-arena-op-" + this.code);
+      this.op.onmessage = (ev) => this.onOpMsg(ev.data);
+    } catch (e) { this.op = null; }
     if (!HAS_SUPA) this.bots = spawnBots(this.code, CFG.DEMO_BOTS || 6);
     this.loopId = setInterval(() => this.tickLoop(), 250);
     this.render();
@@ -619,6 +625,7 @@ const Host = {
   exitRoom() {
     clearInterval(this.loopId);
     Object.values(this.timers).forEach(clearTimeout);
+    if (this.op) { try { this.op.postMessage({ type: "op-close" }); this.op.close(); } catch (e) {} this.op = null; }
     if (this.tr) this.tr.leave();
     this.bots.forEach((b) => b.tr.leave());
     this.bots = [];
@@ -627,8 +634,8 @@ const Host = {
   },
 
   roster() {
-    const pres = this.tr ? this.tr.presenceList().filter((p) => p.role === "player") : [];
-    for (const p of pres) this.names[p.pid] = { name: p.name, avatar: p.avatar || "🎮" };
+    const pres = this.tr ? this.tr.presenceList().filter((p) => p.role === "player" && !this.banned[p.pid]) : [];
+    for (const p of pres) if (!this.names[p.pid]) this.names[p.pid] = { name: String(p.name || "Jogador").slice(0, 14), avatar: AVATARS.includes(p.avatar) ? p.avatar : "🎮" };
     return Object.keys(this.names).map((pid) => ({
       pid, ...this.names[pid],
       score: this.scores[pid] || 0,
@@ -650,6 +657,7 @@ const Host = {
       return;
     }
     if (m.type === "hello") { this.pushState(); return; }
+    if (this.banned && this.banned[m.pid]) return;
     if (m.type === "join") {
       if (!this.names[m.pid] && Object.keys(this.names).length >= (CFG.MAX_PLAYERS || 300)) return;
       const name = String(m.name || "").trim().slice(0, 14) || "Jogador";
@@ -714,6 +722,49 @@ const Host = {
         reveal: this.reveal,
       },
     });
+    this.pushOpState();
+  },
+
+  /* ---------- painel do operador ---------- */
+  pushOpState() {
+    if (!this.op) return;
+    try {
+      this.op.postMessage({
+        type: "op-state",
+        code: this.code, marca: this.cfgBrand.marca,
+        phase: this.phase, ri: this.ri, total: this.roteiro.length,
+        roundType: this.roteiro[this.ri] ? this.roteiro[this.ri].type : "",
+        paused: this.paused,
+        roster: this.roster().map((p) => ({ pid: p.pid, name: p.name, avatar: p.avatar, score: p.score, answered: p.answered })),
+        rx: Object.values(this.rxCount).reduce((a, b) => a + b, 0),
+        leads: Leads.local.filter((l) => l.room === this.code).length,
+      });
+    } catch (e) {}
+  },
+  onOpMsg(m) {
+    if (!m || typeof m !== "object") return;
+    if (m.type === "op-hello") { this.opConnected = true; this.pushOpState(); this.renderTopbar(); return; }
+    if (m.type === "op-bye") { this.opConnected = false; this.renderTopbar(); return; }
+    if (m.type !== "op-cmd") return;
+    if (m.cmd === "start" && this.phase === "lobby") { ac(); this.start(); }
+    else if (m.cmd === "skip" && (this.phase === "count" || this.phase === "play" || this.phase === "reveal")) this.skip();
+    else if (m.cmd === "pause" && (this.phase === "play" || this.phase === "reveal")) this.togglePause();
+    else if (m.cmd === "repeat" && (this.phase === "play" || this.phase === "reveal") && this.roteiro[this.ri]) {
+      delete this.answers[this.ri];
+      this.paused = false;
+      this.startCount(this.ri);
+    }
+    else if (m.cmd === "emoji" && (RX_EMOJIS.includes(m.emoji) || m.emoji === "🎉")) {
+      this.rxCount[m.emoji] = (this.rxCount[m.emoji] || 0) + 3;
+      FX.emojiDrop(m.emoji, 3);
+    }
+    else if (m.cmd === "kick" && typeof m.pid === "string" && this.names[m.pid]) {
+      this.banned[m.pid] = true;
+      delete this.names[m.pid]; delete this.scores[m.pid]; delete this.streaks[m.pid];
+      if (this.tr) this.tr.send({ type: "kick", pid: m.pid });
+      if (this.phase === "lobby") this.renderLobby();
+      this.pushOpState();
+    }
   },
 
   /* ---------- máquina de estados ---------- */
@@ -853,6 +904,7 @@ const Host = {
           ${this.phase !== "lobby" ? `<span class="sub">${lbl} · sala ${this.code}${this.tr && this.tr.mode === "local" ? " · demo" : ""}</span>` : ""}
         </span>
         <div class="actions">
+          <button class="btn btn-mini" id="tb-op">🎛 operador</button>
           <button class="btn btn-mini" id="tb-voice">${VoiceSt.enabled ? "🎙 locutor" : "🎙 off"}</button>
           <button class="btn btn-mini" id="tb-mute">${AudioSt.muted ? "🔇" : "🔊"}</button>
           ${this.phase === "play" || this.phase === "reveal" ? `<button class="btn btn-mini" id="tb-pause">${this.paused ? "▶ retomar" : "⏸ pausar"}</button>` : ""}
@@ -863,6 +915,7 @@ const Host = {
   },
   bindTopbar() {
     const b = (id, fn) => { const el = qs(id); if (el) el.onclick = fn; };
+    b("#tb-op", () => window.open(location.pathname + "?painel=1&sala=" + this.code, "arena-op-" + this.code, "width=430,height=780"));
     b("#tb-voice", () => { VoiceSt.enabled = !VoiceSt.enabled; if (!VoiceSt.enabled) try { window.speechSynthesis.cancel(); } catch (e) {} this.renderTopbar(); });
     b("#tb-mute", () => { AudioSt.muted = !AudioSt.muted; ac(); this.renderTopbar(); });
     b("#tb-skip", () => this.skip());
@@ -1239,6 +1292,19 @@ const Player = {
   },
 
   onMsg(m) {
+    if (m.type === "kick" && m.pid === this.pid) {
+      if (this.tr) this.tr.leave();
+      Session.clear(this.code);
+      clearTimeout(this.timers.nf);
+      this.st = null;
+      app.innerHTML = `<div class="stage"><div class="stage-inner">
+        <div class="center"><div class="em">🚪</div>
+        <div class="ti sg">Sua participação foi encerrada</div>
+        <div class="su">A produção encerrou sua sessão nesta sala.</div>
+        <button class="btn btn-ghost" id="bk" style="margin-top:22px">Voltar ao início</button></div></div></div>`;
+      qs("#bk").onclick = () => Router.landing();
+      return;
+    }
     if (m.type !== "state") return;
     const st = m.st;
     this.clockOffset = (st.hostNow || Date.now()) - Date.now();
@@ -1409,6 +1475,90 @@ const Player = {
   },
 };
 
+/* ================================================================ PAINEL DO OPERADOR (janela separada) ================================================================ */
+
+const Operator = {
+  code: "", bc: null, st: null, pollId: null,
+
+  boot(code) {
+    this.code = code;
+    applyTheme(CFG.BRAND_DEFAULT.cor1, CFG.BRAND_DEFAULT.cor2);
+    document.title = "Operador · sala " + code + " · T3i ARENA";
+    try {
+      this.bc = new BroadcastChannel("t3i-arena-op-" + code);
+    } catch (e) {
+      app.innerHTML = `<div class="stage"><div class="stage-inner"><p style="color:var(--muted)">Este navegador não suporta o painel do operador (BroadcastChannel).</p></div></div>`;
+      return;
+    }
+    this.bc.onmessage = (ev) => {
+      const m = ev.data;
+      if (!m || typeof m !== "object") return;
+      if (m.type === "op-state") { this.st = m; this.render(); }
+      if (m.type === "op-close") { this.st = null; this.renderSearching("O telão encerrou a sala " + code + "."); }
+    };
+    window.addEventListener("beforeunload", () => { try { this.bc.postMessage({ type: "op-bye" }); } catch (e) {} });
+    this.bc.postMessage({ type: "op-hello" });
+    this.renderSearching("Procurando o telão da sala " + code + "... Deixe a aba do telão aberta neste mesmo navegador.");
+    this.pollId = setInterval(() => { if (!this.st) this.bc.postMessage({ type: "op-hello" }); }, 2000);
+  },
+  cmd(cmd, extra) {
+    try { this.bc.postMessage({ type: "op-cmd", cmd, ...(extra || {}) }); } catch (e) {}
+  },
+
+  renderSearching(txt) {
+    app.innerHTML = `<div class="stage"><div class="stage-inner">
+      <div class="center"><div class="em">🎛</div>
+      <div class="ti sg">Painel do operador</div>
+      <div class="su">${esc(txt)}</div></div></div></div>`;
+  },
+  phaseLabel(s) {
+    const t = { lobby: "Lobby aberto", count: "Contagem", play: "Rodada rolando", reveal: "Resultado", podium: "Pódio" }[s.phase] || s.phase;
+    const rt = { quiz: "🧠 Quiz", reflex: "⚡ Reflexo", poll: "🗳 Votação", rate: "⭐ Avaliação", vm: "🔎 Verdade ou Mito", order: "🔀 Ordene", bet: "🎲 Aposta" }[s.roundType] || "";
+    return s.phase === "lobby" ? t : `${t} · ${rt} · rodada ${s.ri + 1}/${s.total}${s.paused ? " · PAUSADO" : ""}`;
+  },
+  render() {
+    const s = this.st;
+    if (!s) return;
+    const answered = s.roster.filter((p) => p.answered).length;
+    app.innerHTML = `
+      <div class="oppanel">
+        <div class="ophead card">
+          <div><span class="pill hot">🎛 Operador</span><b class="sg" style="margin-left:10px">Sala ${esc(s.code)} · ${esc(s.marca)}</b></div>
+          <p style="color:var(--muted);font-size:13.5px;margin-top:8px">${esc(this.phaseLabel(s))}
+          ${s.phase === "play" ? ` · ${answered}/${s.roster.length} responderam` : ""}</p>
+        </div>
+        <div class="opgrid">
+          ${s.phase === "lobby" ? `<button class="btn btn-primary opbig" data-cmd="start" ${s.roster.length ? "" : "disabled"}>🚀 Começar o show</button>` : ""}
+          ${s.phase === "play" || s.phase === "reveal" ? `
+            <button class="btn btn-ghost opbtn" data-cmd="pause">${s.paused ? "▶ Retomar" : "⏸ Pausar"}</button>
+            <button class="btn btn-ghost opbtn" data-cmd="skip">⏭ Encerrar etapa</button>
+            <button class="btn btn-ghost opbtn" data-cmd="repeat">🔁 Repetir rodada</button>` : ""}
+          ${s.phase === "count" ? `<button class="btn btn-ghost opbtn" data-cmd="skip">⏭ Pular contagem</button>` : ""}
+        </div>
+        <div class="card" style="padding:14px 16px">
+          <div class="lb-title sg" style="margin-bottom:10px">Disparar emoji no telão</div>
+          <div class="oprx">${RX_EMOJIS.concat("🎉").map((e) => `<button data-emoji="${e}">${e}</button>`).join("")}</div>
+        </div>
+        <div class="card" style="padding:14px 16px">
+          <div class="lb-title sg" style="margin-bottom:10px">Jogadores (${s.roster.length}) · ${s.leads ? s.leads + " leads locais · " : ""}${s.rx} reações</div>
+          <div class="oproster">
+            ${s.roster.length ? s.roster.map((p) => `
+              <div class="oprow">
+                <span>${p.avatar} ${esc(p.name)} <b class="sg" style="color:var(--muted)">${p.score}</b>${p.answered ? " ✅" : ""}</span>
+                <button class="btn btn-mini" data-kick="${esc(p.pid)}">expulsar</button>
+              </div>`).join("") : `<p style="color:var(--muted);font-size:13.5px">Ninguém entrou ainda.</p>`}
+          </div>
+        </div>
+        <p style="color:var(--muted);font-size:12px;text-align:center">Os comandos valem na hora. O telão segue limpo, sem botões expostos ao público.</p>
+      </div>`;
+    qsa("[data-cmd]").forEach((b) => b.onclick = () => this.cmd(b.dataset.cmd));
+    qsa("[data-emoji]").forEach((b) => b.onclick = () => this.cmd("emoji", { emoji: b.dataset.emoji }));
+    qsa("[data-kick]").forEach((b) => b.onclick = () => {
+      if (confirm("Expulsar este jogador da sala?")) this.cmd("kick", { pid: b.dataset.kick });
+    });
+  },
+};
+
 /* ================================================================ ROUTER / BOOT ================================================================ */
 
 const Router = {
@@ -1438,6 +1588,7 @@ const Router = {
   try { window.speechSynthesis.getVoices(); } catch (e) {}
   const params = new URLSearchParams(location.search);
   const joinCode = (params.get("sala") || "").toUpperCase();
-  if (joinCode && joinCode.length === 4) Player.renderJoin(joinCode);
+  if (params.get("painel") && joinCode.length === 4) Operator.boot(joinCode);
+  else if (joinCode && joinCode.length === 4) Player.renderJoin(joinCode);
   else Router.landing();
 })();
