@@ -823,11 +823,29 @@ const Host = {
       this.op.onmessage = (ev) => this.onOpMsg(ev.data);
     } catch (e) { this.op = null; }
     if (!HAS_SUPA) this.bots = spawnBots(this.code, CFG.DEMO_BOTS || 6);
+    /* escala: emojis chegam agregados numa fila e caem no telão em lotes,
+       senão 200 celulares reagindo ao mesmo tempo travam o render */
+    this._rxQueue = {};
+    clearInterval(this._rxFlushId);
+    this._rxFlushId = setInterval(() => this.flushRx(), 300);
     this.loopId = setInterval(() => this.tickLoop(), 250);
     this.render();
   },
+  flushRx() {
+    const q = this._rxQueue || {};
+    let shown = 0;
+    for (const [emoji, n] of Object.entries(q)) {
+      if (!n || shown >= 8) break;
+      const drop = Math.min(n, 4, 8 - shown);
+      FX.emojiDrop(emoji, drop);
+      shown += drop;
+    }
+    /* o excedente visual é descartado; a contagem real segue em rxCount */
+    for (const k of Object.keys(q)) q[k] = 0;
+  },
   exitRoom() {
     clearInterval(this.loopId);
+    clearInterval(this._rxFlushId);
     Object.values(this.timers).forEach(clearTimeout);
     if (this.op) { try { this.op.postMessage({ type: "op-close" }); this.op.close(); } catch (e) {} this.op = null; }
     if (this.tr) this.tr.leave();
@@ -877,7 +895,8 @@ const Host = {
       if (now - (this._rxLast[m.pid] || 0) < 800) return;
       this._rxLast[m.pid] = now;
       this.rxCount[m.emoji] = (this.rxCount[m.emoji] || 0) + 1;
-      FX.emojiDrop(m.emoji, 1);
+      if (this._rxQueue) this._rxQueue[m.emoji] = (this._rxQueue[m.emoji] || 0) + 1;
+      else FX.emojiDrop(m.emoji, 1);
       return;
     }
     if (m.type === "answer") {
@@ -1222,6 +1241,15 @@ const Host = {
 
   renderLobby() {
     if (this.phase !== "lobby") return;
+    /* throttle: com centenas de presenças chegando, re-renderiza no máximo
+       a cada 400ms, com uma chamada final agendada pra não perder o último */
+    const now = Date.now();
+    if (now - (this._lobbyAt || 0) < 400) {
+      clearTimeout(this.timers.lobby);
+      this.timers.lobby = setTimeout(() => this.renderLobby(), 450 - (now - this._lobbyAt));
+      return;
+    }
+    this._lobbyAt = now;
     const b = this.cfgBrand;
     const roster = this.roster();
     app.innerHTML = this.topbarHtml() + `
