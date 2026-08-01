@@ -40,7 +40,8 @@ Dica: o link `https://seu-dominio/arena/?sala=ABCD` abre direto na tela de entra
 
 - Tempos do show (pergunta, reveal, reflexo, avaliação) são configuráveis no `config.js`.
 - Free tier do Supabase Realtime atende centenas de conexões simultâneas; para eventos grandes, monitore em Realtime → Inspector.
-- A policy de leitura de leads está aberta para a anon key (facilita o CSV no telão). Para endurecer: restrinja o `select` a um usuário autenticado do operador.
+- A base de leads é protegida por padrão: o `select` exige usuário autenticado, então em produção o CSV oficial sai pelo painel do Supabase (Table Editor > Export). No modo demonstração o CSV local continua funcionando direto no telão. Quem aceitar o risco pode reabrir a policy de select no `supabase-setup.sql` (comentada no fim do arquivo).
+- O host valida toda resposta que chega no canal: fase e rodada corretas, payload íntegro, horário carimbado pelo relógio do telão (adiantar o relógio do celular não compra pontos de velocidade) e emojis com limite de 1 por segundo por jogador. Para blindagem completa contra client forjado, o caminho é mover a pontuação para uma Edge Function, previsto no backlog do `CLAUDE.md`.
 
 ## Posicionamento comercial (resumo)
 

@@ -16,9 +16,21 @@ create table if not exists public.arena_leads (
 
 create index if not exists arena_leads_room_idx on public.arena_leads (room);
 
--- RLS: qualquer participante pode INSERIR o próprio cadastro;
--- a leitura fica liberada para a anon key (o operador exporta o CSV pelo telão).
--- Para endurecer depois: troque a policy de select por uma role autenticada.
+-- Limites de tamanho: a anon key é pública, então a tabela precisa se
+-- defender sozinha contra abuso de insert
+alter table public.arena_leads drop constraint if exists arena_leads_room_len;
+alter table public.arena_leads add constraint arena_leads_room_len check (char_length(room) <= 8);
+alter table public.arena_leads drop constraint if exists arena_leads_name_len;
+alter table public.arena_leads add constraint arena_leads_name_len check (char_length(name) between 1 and 40);
+alter table public.arena_leads drop constraint if exists arena_leads_email_len;
+alter table public.arena_leads add constraint arena_leads_email_len check (email is null or char_length(email) <= 120);
+alter table public.arena_leads drop constraint if exists arena_leads_phone_len;
+alter table public.arena_leads add constraint arena_leads_phone_len check (phone is null or char_length(phone) <= 30);
+
+-- RLS: qualquer participante pode INSERIR o próprio cadastro.
+-- A LEITURA fica restrita a usuários autenticados (LGPD: a anon key é
+-- pública e não pode dar acesso à base de leads). O operador exporta a
+-- base pelo painel do Supabase (Table Editor > Export) ou autenticado.
 alter table public.arena_leads enable row level security;
 
 drop policy if exists "arena_leads_insert_anon" on public.arena_leads;
@@ -28,10 +40,16 @@ create policy "arena_leads_insert_anon"
   with check (true);
 
 drop policy if exists "arena_leads_select_anon" on public.arena_leads;
-create policy "arena_leads_select_anon"
+drop policy if exists "arena_leads_select_auth" on public.arena_leads;
+create policy "arena_leads_select_auth"
   on public.arena_leads for select
-  to anon
+  to authenticated
   using (true);
+
+-- Se você aceita o risco e quer o CSV direto no telão sem login,
+-- troque a policy acima por esta (NÃO recomendado em produção):
+-- create policy "arena_leads_select_anon"
+--   on public.arena_leads for select to anon using (true);
 
 -- O jogo em si usa apenas Supabase Realtime (canais de broadcast + presence),
 -- que já vem habilitado por padrão: nenhuma tabela extra é necessária.

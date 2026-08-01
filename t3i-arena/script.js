@@ -642,20 +642,62 @@ const Host = {
   },
 
   onMsg(m) {
+    /* host autoritativo: tudo que chega do canal é validado aqui.
+       Um client malicioso ainda fala no canal (a chave anon é pública),
+       mas não consegue forjar pontuação, estourar limites nem spammar */
+    if (!m || typeof m !== "object" || typeof m.pid !== "string" || !m.pid) {
+      if (m && m.type === "hello") this.pushState();
+      return;
+    }
     if (m.type === "hello") { this.pushState(); return; }
-    if (m.type === "join") { this.names[m.pid] = { name: m.name, avatar: m.avatar }; if (this.phase === "lobby") this.renderLobby(); return; }
+    if (m.type === "join") {
+      if (!this.names[m.pid] && Object.keys(this.names).length >= (CFG.MAX_PLAYERS || 300)) return;
+      const name = String(m.name || "").trim().slice(0, 14) || "Jogador";
+      const avatar = AVATARS.includes(m.avatar) ? m.avatar : "🎮";
+      this.names[m.pid] = { name, avatar };
+      if (this.phase === "lobby") this.renderLobby();
+      return;
+    }
     if (m.type === "rx") {
+      if (!RX_EMOJIS.includes(m.emoji) && m.emoji !== "🎉") return;
+      const now = Date.now();
+      if (!this._rxLast) this._rxLast = {};
+      if (now - (this._rxLast[m.pid] || 0) < 800) return;
+      this._rxLast[m.pid] = now;
       this.rxCount[m.emoji] = (this.rxCount[m.emoji] || 0) + 1;
       FX.emojiDrop(m.emoji, 1);
       return;
     }
     if (m.type === "answer") {
+      if (this.phase !== "play" || m.ri !== this.ri) return;
+      const a = this.validateAnswer(this.roteiro[this.ri], m.a);
+      if (!a) return;
       if (!this.answers[m.ri]) this.answers[m.ri] = {};
       if (!this.answers[m.ri][m.pid]) {
-        this.answers[m.ri][m.pid] = m.a;
-        if (this.phase === "play" && m.ri === this.ri) this.updateAnsweredCounter();
+        this.answers[m.ri][m.pid] = a;
+        this.updateAnsweredCounter();
       }
     }
+  },
+
+  /* valida payload e carimba o horário com o relógio do HOST: o `at` que o
+     player manda não é usado pra nada, então adiantar o relógio do celular
+     não compra bônus de velocidade */
+  validateAnswer(r, a) {
+    if (!r || !a || typeof a !== "object") return null;
+    const at = Date.now();
+    if (r.type === "reflex") {
+      if (a.early) return { early: true, at };
+      if (typeof a.ms !== "number" || !isFinite(a.ms)) return null;
+      /* chegada antes do verde (com folga de latência) só acontece forjada */
+      if (at < this.goAt - 300) return { early: true, at };
+      return { ms: Math.round(clamp(a.ms, 80, T.RXWINDOW)), at };
+    }
+    const c = a.c;
+    if (!Number.isInteger(c)) return null;
+    if (r.type === "rate") return c >= 1 && c <= 5 ? { c, at } : null;
+    const nOpts = r.q && r.q.o ? r.q.o.length : 4;
+    return c >= 0 && c < nOpts ? { c, at } : null;
   },
 
   pushState() {
@@ -1094,8 +1136,14 @@ const Host = {
       setTimeout(() => { const b = qs("#rp-copy"); if (b) b.textContent = "Copiar pro cliente"; }, 2000);
     };
     qs("#rp-csv").onclick = async (e) => {
+      const btn = e.currentTarget;
       const n = await Leads.exportCsv(this.code, this.cfgBrand.marca);
-      e.currentTarget.textContent = `⬇ ${n} leads exportados`;
+      if (n === 0 && HAS_SUPA) {
+        btn.textContent = "Exportar pelo painel Supabase";
+        showBanner("🔐 A base de leads é protegida: exporte pelo painel do Supabase (Table Editor)", 6000);
+      } else {
+        btn.textContent = `⬇ ${n} leads exportados`;
+      }
     };
   },
 };
