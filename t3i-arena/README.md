@@ -21,7 +21,9 @@ Use exatamente assim em reunião comercial: "deixa eu te mostrar como fica com a
 5. Suba a pasta para o servidor (ex.: `t3i.site/app/arena/`). Precisa ser **https** (voz, vibração e clipboard exigem contexto seguro).
 6. Pronto. Telão abre o link e cria a arena; público entra pelo mesmo link (ou QR do telão) e digita o código.
 
-Dica: o link `https://seu-dominio/arena/?sala=ABCD` abre direto na tela de entrada com o código preenchido.
+Dica: o link `https://seu-dominio/arena/?sala=ABCD` abre direto na tela de entrada com o código preenchido. Pra shows em espanhol ou inglês, escolha o idioma na tela de montagem: telão, celulares e locutor acompanham.
+
+O app é um PWA: no celular o público pode adicionar à tela inicial, e o shell abre mesmo com a rede do evento oscilando (o jogo em si precisa de rede).
 
 ## Operação no evento
 
