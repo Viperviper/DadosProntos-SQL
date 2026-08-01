@@ -2269,6 +2269,10 @@ const Router = {
 
 (function boot() {
   try { window.speechSynthesis.getVoices(); } catch (e) {}
+  /* PWA: o público adiciona na tela inicial; shell abre mesmo com rede ruim */
+  if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
+    try { navigator.serviceWorker.register("sw.js"); } catch (e) {}
+  }
   const params = new URLSearchParams(location.search);
   const joinCode = (params.get("sala") || "").toUpperCase();
   if (params.get("painel") && joinCode.length === 4) Operator.boot(joinCode);

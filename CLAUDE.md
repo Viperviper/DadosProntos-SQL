@@ -8,7 +8,7 @@ O produto vende **atenção, participação, conteúdo e dados** para marcas —
 
 ## Arquitetura (não mudar sem motivo forte)
 
-Padrão T3i de 4 arquivos, vanilla JS, zero build step:
+Padrão T3i de 4 arquivos de app, vanilla JS, zero build step (arquivos de plataforma ao lado: `supabase-setup.sql`, `manifest.webmanifest`, `sw.js`, `icon.svg`):
 
 - `index.html` — casca + camadas de efeito (canvas partículas, canvas fogos, layer emoji) + CDNs (supabase-js v2, qrcodejs)
 - `style.css` — design system completo; tema dinâmico via CSS custom properties (`--c1`, `--c2` = cores da marca aplicadas em runtime por `applyTheme()`)
@@ -54,7 +54,11 @@ Padrão T3i de 4 arquivos, vanilla JS, zero build step:
 7. ~~**Telão**~~ ✅ concluído: modo atração acessível do setup como overlay (preserva os campos preenchidos ao voltar), com marca/cores/logo, QR pro link e highlights rotativos a cada 3,5s; telão limpo quando o painel do operador conecta (zero botões expostos, só o selo "operador conectado"; escape hatch: dois cliques na marca restauram os controles se a janela do operador morrer sem avisar) com locutor/som/encerrar sala controláveis pelo painel; upload de logo por arquivo (dataURL local, limite 400KB, preview e remoção) além da URL, sem trafegar o logo no canal.
 8. ~~**Escala**~~ ✅ concluído (validação sintética): `rx` agregado no host numa fila com flush a cada 300ms (máx. 8 emojis por lote na tela; excedente visual descartado, contagem real segue em `rxCount`); re-render do lobby com throttle de 400ms e chamada final agendada; teste de carga sintético com 200 bots locais no smoke (200 no lobby em <1s, 190+ respostas contabilizadas numa rodada, pico de ~30 emojis simultâneos, main thread do telão responsiva). Pendente que só evento real dá: carga de 200+ conexões reais no Supabase Realtime (monitorar em Realtime > Inspector no primeiro evento grande).
 9. ~~**i18n**~~ ✅ concluído: dicionário `LOCALES` (pt/es/en) com `LANG`/`L()`/`setLang()`. O idioma do show é escolhido no setup do telão, viaja em `brand.lang` e os celulares trocam sozinhos ao receber o primeiro estado; antes do estado o player usa `?lang=` ou `navigator.language`. Locutor com pack traduzido e voz `speechSynthesis` no idioma (`pt-BR`/`es-ES`/`en-US`). Traduzido: fluxo completo do player, telas públicas do telão (lobby, contagem, play, reveal, pódio) e falas do locutor. Em pt-BR de propósito: setup, relatório e painel do operador (equipe T3i). Bancos de perguntas são conteúdo da campanha: pra es/en usar o editor ou a IA (o proxy já recebe `lang`).
-10. **PWA** pro player (add to home screen, ícone da marca).
+10. ~~**PWA**~~ ✅ concluído: `manifest.webmanifest` (standalone, portrait) + `icon.svg` (marca T3i em SVG, sem asset binário) + `sw.js` com estratégia rede primeiro e cache como fallback (o shell abre offline ou com a rede do evento oscilando; CDNs e Supabase nunca são cacheados). Registro no boot só em https/localhost. Ícone dinâmico da marca do cliente fica pra depois (exigiria manifest dinâmico).
+
+## Estado: backlog original 100% entregue
+
+Os 10 itens acima estão concluídos (itens 2 e 8 com as ressalvas anotadas: Edge Function de pontuação e carga real de 200+ conexões dependem de infraestrutura/evento). Testes: suíte de smoke em Playwright (Chromium headless) cobrindo demo (show completo com bots, incluindo todos os modos de rodada), produção (stub do Supabase: reconexão, pid persistido), operador, histórico, IA, telão, carga com 200 bots, i18n e PWA. Próximas frentes sugeridas: Edge Function autoritativa de pontuação, manifest dinâmico por marca, relatório PDF gerado sem diálogo de impressão, teste de campo com 2+ dispositivos reais e Supabase real.
 
 ## Como rodar
 
