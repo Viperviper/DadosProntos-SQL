@@ -27,6 +27,7 @@ window.ARENA_CONFIG = {
   T_REVEAL: 8000,          // tela de resultado (ms)
   T_RXWINDOW: 4000,        // janela de toque no reflexo (ms)
   T_RATE: 14000,           // rodada de avaliação (ms)
+  T_HEARTBEAT: 5000,       // heartbeat de estado do host (ms), sincroniza retardatários
   MAX_PLAYERS: 300,
 
   /* ---- Locutor (síntese de voz pt-BR) ---- */

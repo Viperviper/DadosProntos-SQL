@@ -15,14 +15,15 @@ Padrão T3i de 4 arquivos, vanilla JS, zero build step:
 - `config.js` — `window.ARENA_CONFIG`: credenciais Supabase, tempos do show, marca padrão, bots
 - `script.js` — todo o app, organizado em módulos por comentário:
   1. utils / tema / áudio sintetizado (WebAudio, sem assets) / voz (speechSynthesis pt-BR) / FX / bancos de perguntas
-  2. transporte: `SupabaseTransport` (produção) e `LocalTransport` + `spawnBots` (modo demonstração) com a MESMA interface (`send`, `onMsg`, `onPresence`, `presenceList`, `leave`) — qualquer transporte novo deve manter essa interface
+  2. transporte: `SupabaseTransport` (produção) e `LocalTransport` + `spawnBots` (modo demonstração) com a MESMA interface (`send`, `onMsg`, `onPresence`, `presenceList`, `leave`, e os hooks `onReady`, `onReconnect`, `onDown`) — qualquer transporte novo deve manter essa interface. O `SupabaseTransport` reconecta sozinho: backoff exponencial (1s dobrando até 15s, com jitter) mais retry imediato no evento `online` do navegador; `onReady` dispara só na primeira conexão, `onReconnect` nas seguintes, `onDown` quando o canal cai depois de já ter conectado
   3. `Host` — telão: setup com editor de perguntas, máquina de estados do show, telas, relatório
   4. `Player` — celular: join + lead, telas por fase, card final de story; `Router` + boot
 
 ## Protocolo de sincronização
 
 - Canal: `arena-{CODE}` (Supabase Realtime broadcast + presence). Host é **autoritativo**: só ele calcula pontuação e transições.
-- Host → todos: `{type:'state', st:{phase, ri, total, roundType, q, endsAt, goAt, hostNow, brand, reveal}}` a cada transição e ao receber `hello`.
+- Host → todos: `{type:'state', st:{phase, ri, total, roundType, q, endsAt, goAt, hostNow, brand, reveal}}` a cada transição, ao receber `hello` e num heartbeat a cada ~5s (`T_HEARTBEAT` no config; roda no `tickLoop`, inclusive pausado). O player ignora re-render de heartbeat repetido (assinatura `phase|ri|reveal.type`) e os bots reagem uma vez por `phase:ri`.
+- Reentrada: o player persiste `{pid, name, avatar}` em `sessionStorage` por sala (`Session`, chave `t3i-arena-sess-{CODE}`). Rejoin ou recarga reutiliza o pid, então a pontuação continua no host (scores são por pid) e o lead não é duplicado. Na reconexão o player reenvia `join` + `hello`.
 - Player → host: `{type:'join'|'hello'|'answer'|'rx', ...}`. Resposta: `answer.a = {c, at}` (quiz/poll/rate) ou `{ms|early, at}` (reflexo).
 - Fases: `lobby → count → play → reveal → (próxima rodada | podium)`. Roteiro: perguntas quiz, reflexo no meio, votações, avaliação (`rate`) por último.
 - Relógio: player calcula `clockOffset = hostNow - Date.now()` para o Reflexo ser justo entre aparelhos.
@@ -44,7 +45,7 @@ Padrão T3i de 4 arquivos, vanilla JS, zero build step:
 
 ## Backlog priorizado (continuar daqui)
 
-1. **Robustez de rede**: reconexão automática do canal (player e host), reentrada preservando pid/pontuação (persistir pid em sessionStorage), heartbeat de estado a cada ~5s para retardatários.
+1. ~~**Robustez de rede**~~ ✅ concluído: reconexão automática do canal com backoff (player e host, com banner de status), reentrada preservando pid/pontuação via sessionStorage, heartbeat de estado a cada ~5s para retardatários. Testado com smoke test Playwright nos dois modos (demo com show completo de bots; produção com stub do Supabase validando queda de canal, resubscribe, pid reutilizado em rejoin e recarga).
 2. **Segurança**: mover pontuação/validação pra Edge Function ou endurecer (hoje um player malicioso pode forjar `answer`); restringir select de leads a operador autenticado; rate-limit de `rx`.
 3. **Painel do operador** em janela separada (controle do show sem expor botões no telão projetado): pular, repetir, expulsar jogador, disparar emoji, ver leads chegando.
 4. **Multi-sessão e histórico**: salvar cada show (métricas + leads) no Supabase, listagem de shows passados, relatório em PDF com identidade T3i (Space Grotesk + Inter Tight, accent #E84F2C).

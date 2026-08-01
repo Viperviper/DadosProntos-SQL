@@ -9,6 +9,7 @@ const CFG = window.ARENA_CONFIG || {};
 const T = {
   COUNT: CFG.T_COUNT || 3300, QUESTION: CFG.T_QUESTION || 20000,
   REVEAL: CFG.T_REVEAL || 8000, RXWINDOW: CFG.T_RXWINDOW || 4000, RATE: CFG.T_RATE || 14000,
+  HEARTBEAT: CFG.T_HEARTBEAT || 5000,
 };
 const app = document.getElementById("app");
 const qs = (s, el) => (el || document).querySelector(s);
@@ -18,6 +19,22 @@ const rid = () => Math.random().toString(36).slice(2, 8);
 const newCode = () => { const A = "ABCDEFGHJKLMNPQRSTUVWXYZ"; let s = ""; for (let i = 0; i < 4; i++) s += A[Math.floor(Math.random() * A.length)]; return s; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const vibrate = (p) => { try { navigator.vibrate && navigator.vibrate(p); } catch (e) {} };
+
+/* sessão do jogador por sala: preserva pid (e portanto a pontuação no host)
+   em recarga da página ou reentrada; sessionStorage morre com a aba, então
+   não vaza entre eventos */
+const Session = {
+  key: (code) => "t3i-arena-sess-" + code,
+  load(code) {
+    try { return JSON.parse(sessionStorage.getItem(this.key(code))); } catch (e) { return null; }
+  },
+  save(code, data) {
+    try { sessionStorage.setItem(this.key(code), JSON.stringify(data)); } catch (e) {}
+  },
+  clear(code) {
+    try { sessionStorage.removeItem(this.key(code)); } catch (e) {}
+  },
+};
 
 /* ---------------- tema dinâmico (cores da marca em CSS vars) ---------------- */
 function hexToRgb(hex) {
@@ -314,27 +331,59 @@ if (HAS_SUPA) {
 }
 
 function SupabaseTransport(code, meta) {
-  const ch = supa.channel("arena-" + code, { config: { presence: { key: meta.pid }, broadcast: { self: false } } });
+  /* reconexão automática: backoff exponencial + retry imediato quando o
+     navegador volta a ficar online; onReady dispara só na primeira conexão,
+     onReconnect nas seguintes, onDown quando o canal cai */
+  let ch = null, closed = false, everConnected = false, retry = 0, retryTimer = null;
   const api = {
     mode: "supabase",
-    onMsg: null, onPresence: null, ready: false,
-    send(msg) { ch.send({ type: "broadcast", event: "game", payload: msg }); },
+    onMsg: null, onPresence: null, onReady: null, onReconnect: null, onDown: null,
+    ready: false,
+    send(msg) { try { ch && ch.send({ type: "broadcast", event: "game", payload: msg }); } catch (e) {} },
     presenceList() {
-      const st = ch.presenceState();
-      return Object.values(st).flat();
+      try { return ch ? Object.values(ch.presenceState()).flat() : []; } catch (e) { return []; }
     },
-    leave() { try { supa.removeChannel(ch); } catch (e) {} },
+    leave() {
+      closed = true;
+      clearTimeout(retryTimer);
+      window.removeEventListener("online", onOnline);
+      if (ch) { try { supa.removeChannel(ch); } catch (e) {} ch = null; }
+    },
   };
-  ch.on("broadcast", { event: "game" }, ({ payload }) => api.onMsg && api.onMsg(payload));
-  ch.on("presence", { event: "sync" }, () => api.onPresence && api.onPresence(api.presenceList()));
-  ch.subscribe(async (status) => {
-    if (status === "SUBSCRIBED") {
-      await ch.track(meta);
-      api.ready = true;
-      api.onPresence && api.onPresence(api.presenceList());
-      if (api.onReady) api.onReady();
-    }
-  });
+  function scheduleReconnect() {
+    if (closed) return;
+    clearTimeout(retryTimer);
+    const delay = Math.min(15000, 1000 * Math.pow(2, retry++)) + Math.random() * 400;
+    retryTimer = setTimeout(connect, delay);
+  }
+  function onOnline() {
+    if (!closed && !api.ready) { clearTimeout(retryTimer); connect(); }
+  }
+  function connect() {
+    if (closed) return;
+    if (ch) { try { supa.removeChannel(ch); } catch (e) {} ch = null; }
+    const myCh = supa.channel("arena-" + code, { config: { presence: { key: meta.pid }, broadcast: { self: false } } });
+    ch = myCh;
+    myCh.on("broadcast", { event: "game" }, ({ payload }) => api.onMsg && api.onMsg(payload));
+    myCh.on("presence", { event: "sync" }, () => api.onPresence && api.onPresence(api.presenceList()));
+    myCh.subscribe(async (status) => {
+      if (closed || myCh !== ch) return;
+      if (status === "SUBSCRIBED") {
+        try { await myCh.track(meta); } catch (e) {}
+        api.ready = true; retry = 0;
+        api.onPresence && api.onPresence(api.presenceList());
+        if (!everConnected) { everConnected = true; if (api.onReady) api.onReady(); }
+        else if (api.onReconnect) api.onReconnect();
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+        const wasReady = api.ready;
+        api.ready = false;
+        if (wasReady && api.onDown) api.onDown();
+        scheduleReconnect();
+      }
+    });
+  }
+  window.addEventListener("online", onOnline);
+  connect();
   return api;
 }
 
@@ -346,7 +395,8 @@ function LocalTransport(code, meta) {
   const chan = LocalBus.channels[key];
   const api = {
     mode: "local",
-    onMsg: null, onPresence: null, ready: true,
+    onMsg: null, onPresence: null, onReady: null, onReconnect: null, onDown: null,
+    ready: true,
     send(msg) { setTimeout(() => chan.subs.forEach((s) => s !== api && s.onMsg && s.onMsg(msg)), 30); },
     presenceList() { return Object.values(chan.presence); },
     leave() {
@@ -378,6 +428,10 @@ function spawnBots(code, n) {
     tr.onMsg = (msg) => {
       if (msg.type !== "state") return;
       const st = msg.st;
+      /* reage uma vez por fase/rodada: o heartbeat reenvia o mesmo estado */
+      const sig = st.phase + ":" + st.ri;
+      if (sig === bot._sig) return;
+      bot._sig = sig;
       if (st.phase === "play") {
         const delay = 900 + Math.random() * 6000;
         clearTimeout(bot._t);
@@ -556,6 +610,8 @@ const Host = {
     this.tr.onMsg = (m) => this.onMsg(m);
     this.tr.onPresence = () => { if (this.phase === "lobby") this.renderLobby(); };
     this.tr.onReady = () => this.pushState();
+    this.tr.onDown = () => showBanner("📶 Telão reconectando, o show continua...", 4000);
+    this.tr.onReconnect = () => { showBanner("✅ Telão reconectado", 2500); this.pushState(); };
     if (!HAS_SUPA) this.bots = spawnBots(this.code, CFG.DEMO_BOTS || 6);
     this.loopId = setInterval(() => this.tickLoop(), 250);
     this.render();
@@ -604,6 +660,7 @@ const Host = {
 
   pushState() {
     if (!this.tr) return;
+    this._lastPush = Date.now();
     const r = this.roteiro[this.ri];
     this.tr.send({
       type: "state",
@@ -619,8 +676,11 @@ const Host = {
 
   /* ---------- máquina de estados ---------- */
   tickLoop() {
-    if (this.paused) return;
     const now = Date.now();
+    /* heartbeat: reenvia o estado periodicamente pra sincronizar quem entrou
+       atrasado ou reconectou; roda mesmo com o show pausado */
+    if (now - (this._lastPush || 0) >= T.HEARTBEAT) this.pushState();
+    if (this.paused) return;
     if (this.phase === "count" && now >= this.endsAt) this.startPlay();
     else if (this.phase === "play" && now >= this.endsAt) this.goReveal();
     else if (this.phase === "reveal" && now >= this.endsAt) {
@@ -1072,6 +1132,15 @@ const Player = {
       qsa("#avatars button").forEach((x) => x.classList.remove("sel"));
       b.classList.add("sel"); this.avatar = b.dataset.a; vibrate(20);
     });
+    /* reentrada: se já jogou nesta sala nesta aba, preenche nome e avatar */
+    const saved = prefCode ? Session.load(prefCode) : null;
+    if (saved) {
+      qs("#name").value = saved.name || "";
+      if (saved.avatar && AVATARS.includes(saved.avatar)) {
+        this.avatar = saved.avatar;
+        qsa("#avatars button").forEach((x) => x.classList.toggle("sel", x.dataset.a === saved.avatar));
+      }
+    }
     qs("#back").onclick = () => Router.landing();
     qs("#code").oninput = (e) => e.target.value = e.target.value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4);
     qs("#join").onclick = () => this.join();
@@ -1084,18 +1153,30 @@ const Player = {
     const err = qs("#err");
     if (code.length !== 4 || !name) { err.textContent = "Preencha o código de 4 letras e seu nome."; err.classList.remove("hidden"); return; }
     ac();
-    this.code = code; this.name = name.slice(0, 14); this.pid = rid();
-    Leads.save(code, { name: this.name, email, phone: qs("#phone").value.trim(), optin: qs("#optin").checked });
+    this.code = code; this.name = name.slice(0, 14);
+    /* pid persistido por sala: em reentrada o host reconhece o jogador
+       e a pontuação continua de onde parou */
+    const saved = Session.load(code);
+    const rejoining = !!(saved && saved.pid);
+    this.pid = rejoining ? saved.pid : rid();
+    Session.save(code, { pid: this.pid, name: this.name, avatar: this.avatar });
+    if (!rejoining) Leads.save(code, { name: this.name, email, phone: qs("#phone").value.trim(), optin: qs("#optin").checked });
     this.tr = makeTransport(code, { pid: this.pid, role: "player", name: this.name, avatar: this.avatar });
     this.tr.onMsg = (m) => this.onMsg(m);
     this.tr.onReady = () => {
       this.tr.send({ type: "join", pid: this.pid, name: this.name, avatar: this.avatar });
       this.tr.send({ type: "hello", pid: this.pid });
     };
+    this.tr.onDown = () => showBanner("📶 Conexão instável, reconectando...", 4000);
+    this.tr.onReconnect = () => {
+      showBanner("✅ Reconectado!", 2500);
+      this.tr.send({ type: "join", pid: this.pid, name: this.name, avatar: this.avatar });
+      this.tr.send({ type: "hello", pid: this.pid });
+    };
     vibrate(60);
-    this.st = null; this.answers = {}; this.lastRi = -1;
+    this.st = null; this.answers = {}; this.lastRi = -1; this._sig = "";
     this.render();
-    /* se em 4s não chegar estado, provavelmente a sala não existe */
+    /* se não chegar estado nem no primeiro heartbeat, a sala não existe */
     clearTimeout(this.timers.nf);
     this.timers.nf = setTimeout(() => {
       if (!this.st) {
@@ -1106,7 +1187,7 @@ const Player = {
         e2.classList.remove("hidden");
         qs("#name").value = name;
       }
-    }, 4000);
+    }, T.HEARTBEAT + 3000);
   },
 
   onMsg(m) {
@@ -1116,6 +1197,11 @@ const Player = {
     const first = !this.st;
     this.st = st;
     if (first) applyTheme(st.brand.c1, st.brand.c2);
+    /* heartbeat com o mesmo estado não re-renderiza (evita piscar a tela
+       e atrapalhar um toque em andamento); só atualiza o relógio acima */
+    const sig = st.phase + "|" + st.ri + "|" + (st.reveal ? st.reveal.type : "");
+    if (!first && sig === this._sig) return;
+    this._sig = sig;
     if (st.ri !== this.lastRi) {
       this.lastRi = st.ri;
       this.myAnswer = null; this.tooEarly = false;
