@@ -316,10 +316,26 @@ function locutorPack(marca, showName) {
       "O jogo tá pegando fogo, bora!",
     ],
     reflexo: "Atenção! Toque só quando a tela ficar verde!",
+    vm: "Verdade ou mito? Pensa rápido e responde no celular!",
+    ordene: "Agora é o Ordene! Monte a sequência certa no seu celular!",
+    aposta: "Hora de apostar! Quanto você confia no seu taco pra pergunta final?",
+    dobro: "Rodada final valendo o dobro de pontos! Tudo pode mudar!",
     rate: "Última rodada! Avalie a experiência com estrelas no seu celular!",
     podio: `Chegou a hora da verdade no ${showName}. Rufem os tambores!`,
   };
 }
+
+/* rodadas extras: Verdade ou Mito e Ordene */
+const VM_BANK = (m) => [
+  { p: "A atenção média do público em um estande comum passa de 5 minutos.", o: ["Verdade", "Mito"], c: 1 },
+  { p: `Experiência boa vira assunto: quem participa da ${m} comenta e posta depois.`, o: ["Verdade", "Mito"], c: 0 },
+  { p: "O cérebro decide em poucos segundos se algo merece atenção.", o: ["Verdade", "Mito"], c: 0 },
+];
+const ORDER_BANK = () => [
+  { p: "Monte a jornada perfeita do público no evento:", items: ["Ver de longe e se aproximar", "Entrar na experiência", "Participar e pontuar", "Postar e comentar depois"] },
+];
+const BET_AMOUNTS = [0, 100, 300, 500];
+const ROUND_LABEL = { quiz: "🧠 Quiz", reflex: "⚡ Reflexo", poll: "🗳 Votação", rate: "⭐ Avaliação", vm: "🔎 Verdade ou Mito", order: "🔀 Ordene", bet: "🎲 Aposta" };
 const FRASES_CERTO = ["Mandou bem demais!", "É disso que a gente gosta!", "Craque!"];
 const FRASES_ERRADO = ["Essa passou perto!", "Respira e vem na próxima!", "Quase!"];
 /* ================================================================ TRANSPORTE: Supabase Realtime (produção) ou bus local (demo) ================================================================ */
@@ -436,12 +452,18 @@ function spawnBots(code, n) {
         const delay = 900 + Math.random() * 6000;
         clearTimeout(bot._t);
         bot._t = setTimeout(() => {
-          if (st.roundType === "quiz") {
+          if (st.roundType === "quiz" || st.roundType === "vm") {
+            const n = st.q && st.q.o ? st.q.o.length : 4;
             const right = Math.random() < bot.skill;
-            const c = right ? st.q.c : Math.floor(Math.random() * 4);
+            const c = right ? st.q.c : Math.floor(Math.random() * n);
             tr.send({ type: "answer", pid, ri: st.ri, a: { c, at: Date.now() } });
-          } else if (st.roundType === "poll") {
+          } else if (st.roundType === "poll" || st.roundType === "bet") {
             tr.send({ type: "answer", pid, ri: st.ri, a: { c: Math.floor(Math.random() * 4), at: Date.now() } });
+          } else if (st.roundType === "order") {
+            let perm;
+            if (Math.random() < bot.skill * 0.7) perm = [0, 1, 2, 3];
+            else perm = [0, 1, 2, 3].sort(() => Math.random() - 0.5);
+            tr.send({ type: "answer", pid, ri: st.ri, a: { perm, at: Date.now() } });
           } else if (st.roundType === "rate") {
             tr.send({ type: "answer", pid, ri: st.ri, a: { c: 4 + (Math.random() > 0.4 ? 1 : 0), at: Date.now() } });
           } else if (st.roundType === "reflex") {
@@ -564,6 +586,12 @@ const Host = {
             <button class="toggle on" id="tg-reflex"><span class="em">⚡</span> Reflexo ✓</button>
             <button class="toggle on" id="tg-poll"><span class="em">🗳</span> Votação ✓</button>
           </div>
+          <div class="row">
+            <button class="toggle on" id="tg-vm"><span class="em">🔎</span> V ou Mito ✓</button>
+            <button class="toggle on" id="tg-order"><span class="em">🔀</span> Ordene ✓</button>
+            <button class="toggle on" id="tg-bet"><span class="em">🎲</span> Aposta ✓</button>
+          </div>
+          <p style="color:var(--muted);font-size:12.5px">A última pergunta do quiz sempre vale dobro. Com a Aposta ligada, o público aposta pontos nela.</p>
           <div>
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
               <b class="sg" style="font-size:13px;color:var(--muted);letter-spacing:.1em;text-transform:uppercase">Perguntas do show</b>
@@ -574,7 +602,7 @@ const Host = {
           <button class="btn btn-primary" id="go" disabled>Abrir a arena →</button>
         </div>
       </div></div>`;
-    const st = { reflex: true, poll: true, quiz: [] };
+    const st = { reflex: true, poll: true, vm: true, order: true, bet: true, quiz: [] };
     const marcaEl = qs("#marca");
     const loadBank = () => {
       const b = BANKS[qs("#banco").value];
@@ -603,8 +631,18 @@ const Host = {
     qs("#nq").onchange = renderQ;
     marcaEl.oninput = () => { qs("#go").disabled = !marcaEl.value.trim() || st.quiz.length < 2; };
     qs("#add-q").onclick = () => { st.quiz.push({ p: "Nova pergunta", o: ["Opção A", "Opção B", "Opção C", "Opção D"], c: 0 }); renderQ(); };
-    qs("#tg-reflex").onclick = (e) => { st.reflex = !st.reflex; e.currentTarget.classList.toggle("on", st.reflex); e.currentTarget.innerHTML = `<span class="em">⚡</span> Reflexo ${st.reflex ? "✓" : ""}`; };
-    qs("#tg-poll").onclick = (e) => { st.poll = !st.poll; e.currentTarget.classList.toggle("on", st.poll); e.currentTarget.innerHTML = `<span class="em">🗳</span> Votação ${st.poll ? "✓" : ""}`; };
+    const bindToggle = (id, key, em, lbl) => {
+      qs(id).onclick = (e) => {
+        st[key] = !st[key];
+        e.currentTarget.classList.toggle("on", st[key]);
+        e.currentTarget.innerHTML = `<span class="em">${em}</span> ${lbl} ${st[key] ? "✓" : ""}`;
+      };
+    };
+    bindToggle("#tg-reflex", "reflex", "⚡", "Reflexo");
+    bindToggle("#tg-poll", "poll", "🗳", "Votação");
+    bindToggle("#tg-vm", "vm", "🔎", "V ou Mito");
+    bindToggle("#tg-order", "order", "🔀", "Ordene");
+    bindToggle("#tg-bet", "bet", "🎲", "Aposta");
     qs("#go").onclick = () => {
       ac();
       const marca = marcaEl.value.trim();
@@ -617,9 +655,23 @@ const Host = {
         slogan: qs("#slogan").value.trim() || `A experiência ${marca} que faz o público parar, participar e lembrar.`,
       };
       this.content = { locutor: locutorPack(marca, showName) };
-      this.roteiro = st.quiz.slice(0, nq).map((q) => ({ type: "quiz", q }));
+      const quizzes = st.quiz.slice(0, nq).map((q) => ({ type: "quiz", q }));
+      /* a última pergunta vira a rodada final valendo dobro (com aposta antes, se ligada) */
+      const finalQ = quizzes.length >= 2 ? quizzes.pop() : null;
+      this.roteiro = quizzes;
       if (st.reflex) this.roteiro.splice(Math.ceil(this.roteiro.length / 2), 0, { type: "reflex" });
+      if (st.vm) VM_BANK(marca).forEach((q) => this.roteiro.push({ type: "vm", q }));
+      if (st.order) ORDER_BANK().forEach((q) => {
+        let disp;
+        do { disp = [0, 1, 2, 3].sort(() => Math.random() - 0.5); } while (disp.every((v, i) => v === i));
+        this.roteiro.push({ type: "order", q: { p: q.p, items: q.items.slice(), disp } });
+      });
       if (st.poll) bank.polls(marca).forEach((q) => this.roteiro.push({ type: "poll", q }));
+      if (finalQ) {
+        finalQ.double = true;
+        if (st.bet) this.roteiro.push({ type: "bet" });
+        this.roteiro.push(finalQ);
+      }
       this.roteiro.push({ type: "rate" });
       this.startRoom();
     };
@@ -729,6 +781,16 @@ const Host = {
       if (at < this.goAt - 300) return { early: true, at };
       return { ms: Math.round(clamp(a.ms, 80, T.RXWINDOW)), at };
     }
+    if (r.type === "order") {
+      const p = a.perm;
+      if (!Array.isArray(p) || p.length !== 4) return null;
+      const seen = new Set();
+      for (const x of p) {
+        if (!Number.isInteger(x) || x < 0 || x > 3 || seen.has(x)) return null;
+        seen.add(x);
+      }
+      return { perm: p.slice(), at };
+    }
     const c = a.c;
     if (!Number.isInteger(c)) return null;
     if (r.type === "rate") return c >= 1 && c <= 5 ? { c, at } : null;
@@ -744,7 +806,7 @@ const Host = {
       type: "state",
       st: {
         phase: this.phase, ri: this.ri, total: this.roteiro.length,
-        roundType: r ? r.type : "quiz", q: r && r.q ? r.q : null,
+        roundType: r ? r.type : "quiz", q: r && r.q ? r.q : null, double: !!(r && r.double),
         endsAt: this.endsAt, goAt: this.goAt, hostNow: Date.now(),
         brand: { marca: this.cfgBrand.marca, c1: this.cfgBrand.c1, c2: this.cfgBrand.c2, showName: this.cfgBrand.showName },
         reveal: this.reveal,
@@ -821,17 +883,30 @@ const Host = {
     this.endsAt = Date.now() + T.COUNT;
     this.goAt = r.type === "reflex" ? this.endsAt + 2500 + Math.random() * 3500 : 0;
     SFX.countdown();
-    if (r.type === "rate") speak(this.content.locutor.rate);
-    else if (r.type === "reflex") speak(this.content.locutor.reflexo);
-    else if (i > 0) speak(this.content.locutor.rodadas[i % this.content.locutor.rodadas.length]);
+    const loc = this.content.locutor;
+    if (r.type === "rate") speak(loc.rate);
+    else if (r.type === "reflex") speak(loc.reflexo);
+    else if (r.type === "bet") speak(loc.aposta);
+    else if (r.type === "order") speak(loc.ordene);
+    else if (r.type === "vm" && (!this.roteiro[i - 1] || this.roteiro[i - 1].type !== "vm")) speak(loc.vm);
+    else if (r.double) speak(loc.dobro);
+    else if (i > 0 && r.type !== "vm") speak(loc.rodadas[i % loc.rodadas.length]);
     this.pushState(); this.render();
+  },
+  playDur(r) {
+    if (r.type === "rate") return T.RATE;
+    if (r.type === "reflex") return T.RXWINDOW;
+    if (r.type === "bet") return Math.min(10000, T.QUESTION);
+    return T.QUESTION;
   },
   startPlay() {
     const r = this.roteiro[this.ri];
     this.phase = "play";
     if (r.type === "reflex") this.endsAt = this.goAt + T.RXWINDOW;
-    else if (r.type === "rate") this.endsAt = Date.now() + T.RATE;
-    else { this.endsAt = Date.now() + T.QUESTION; if (r.q) speak(r.q.p, 1.12); }
+    else {
+      this.endsAt = Date.now() + this.playDur(r);
+      if (r.q && r.type !== "order") speak(r.q.p, 1.12);
+    }
     SFX.qStart();
     this.pushState(); this.render();
     if (r.type === "reflex") {
@@ -847,23 +922,57 @@ const Host = {
     const stat = { type: r.type, p: r.q ? r.q.p : null };
     let rv = { type: r.type };
 
-    if (r.type === "quiz") {
-      const dist = [0, 0, 0, 0];
+    if (r.type === "quiz" || r.type === "vm") {
+      const nOpts = r.q.o.length;
+      const dist = new Array(nOpts).fill(0);
+      const mult = r.double ? 2 : 1;
+      const bets = this.bets || {};
       let hot = null, sumResp = 0, nResp = 0;
       for (const [pid, a] of Object.entries(ans)) {
-        if (a.c >= 0 && a.c < 4) { dist[a.c]++; sumResp += clamp(T.QUESTION - (this.endsAt - a.at), 0, T.QUESTION); nResp++; }
+        if (a.c >= 0 && a.c < nOpts) { dist[a.c]++; sumResp += clamp(T.QUESTION - (this.endsAt - a.at), 0, T.QUESTION); nResp++; }
+        const bet = bets[pid] || 0;
         if (a.c === r.q.c) {
           const speed = clamp((this.endsAt - a.at) / T.QUESTION, 0, 1);
           this.streaks[pid] = (this.streaks[pid] || 0) + 1;
           const stk = this.streaks[pid];
-          this.scores[pid] = (this.scores[pid] || 0) + 500 + Math.round(500 * speed) + (stk >= 2 ? stk * 120 : 0);
+          this.scores[pid] = (this.scores[pid] || 0) + (500 + Math.round(500 * speed) + (stk >= 2 ? stk * 120 : 0)) * mult + bet;
           if (stk >= 2 && (!hot || stk > hot.stk)) hot = { pid, stk };
-        } else this.streaks[pid] = 0;
+        } else {
+          this.streaks[pid] = 0;
+          if (bet) this.scores[pid] = Math.max(0, (this.scores[pid] || 0) - bet);
+        }
+        delete bets[pid];
+      }
+      /* apostou e não respondeu: a aposta cai do mesmo jeito */
+      if (this.bets) {
+        for (const [pid, bet] of Object.entries(bets)) if (bet) this.scores[pid] = Math.max(0, (this.scores[pid] || 0) - bet);
+        this.bets = null;
       }
       const tot = dist.reduce((a, b) => a + b, 0);
-      rv = { ...rv, dist, correct: r.q.c };
+      rv = { ...rv, dist, correct: r.q.c, double: !!r.double };
       if (hot && this.names[hot.pid]) showBanner(`🔥 ${this.names[hot.pid].name} está em chamas! ${hot.stk} seguidas`);
       Object.assign(stat, { dist, respostas: tot, pctAcerto: tot ? Math.round((dist[r.q.c] / tot) * 100) : 0, tempoMedioMs: nResp ? Math.round(sumResp / nResp) : 0 });
+    }
+    if (r.type === "bet") {
+      this.bets = {};
+      for (const [pid, a] of Object.entries(ans)) this.bets[pid] = BET_AMOUNTS[a.c] || 0;
+      const nB = Object.values(this.bets).filter((v) => v > 0).length;
+      const total = Object.values(this.bets).reduce((a, b) => a + b, 0);
+      rv = { ...rv, nB, total };
+      Object.assign(stat, { nB, total });
+    }
+    if (r.type === "order") {
+      let perfect = 0, n = 0;
+      for (const [pid, a] of Object.entries(ans)) {
+        if (!a.perm) continue;
+        n++;
+        let hits = 0;
+        for (let i = 0; i < 4; i++) if (a.perm[i] === i) hits++;
+        if (hits === 4) perfect++;
+        this.scores[pid] = (this.scores[pid] || 0) + hits * 250 + (hits === 4 ? 300 : 0);
+      }
+      rv = { ...rv, items: r.q.items, perfect, n };
+      Object.assign(stat, { perfect, n });
     }
     if (r.type === "reflex") {
       const times = [];
@@ -926,7 +1035,7 @@ const Host = {
   /* ---------- renderização ---------- */
   topbarHtml() {
     const r = this.roteiro[this.ri];
-    const lbl = !r ? "" : r.type === "quiz" ? "🧠 Quiz" : r.type === "reflex" ? "⚡ Reflexo" : r.type === "poll" ? "🗳 Votação" : "⭐ Avaliação";
+    const lbl = !r ? "" : ROUND_LABEL[r.type] || r.type;
     return `
       <div class="topbar">
         <span class="brand sg">T<em>3</em>i <span style="font-weight:500;color:var(--muted)">ARENA</span>
@@ -960,7 +1069,7 @@ const Host = {
     const r = this.roteiro[this.ri];
     let inner = "";
     if (this.phase === "count") {
-      const lbl = r.type === "quiz" ? "🧠 Quiz" : r.type === "reflex" ? "⚡ Reflexo" : r.type === "poll" ? "🗳 Votação" : "⭐ Avaliação";
+      const lbl = (ROUND_LABEL[r.type] || r.type) + (r.double ? " · VALENDO DOBRO ✖2" : "");
       inner = `<div class="count"><span class="pill hot">${lbl} · prepara!</span><div class="num grad-text sg anim-zoom" id="cnum">3</div></div>`;
     } else if (this.phase === "play") inner = this.playHtml(r);
     else if (this.phase === "reveal") inner = this.revealHtml(r);
@@ -1030,16 +1139,38 @@ const Host = {
         <p style="color:var(--muted);font-size:16px">Vote no celular · <span id="anscount">0</span> avaliaram</p>
         <div class="timer" style="max-width:460px;margin:22px auto 0"><i id="tbar" style="width:100%"></i></div></div>`;
     }
+    if (r.type === "bet") {
+      return `<div style="max-width:760px;margin:0 auto">
+        <span class="pill hot">🎲 Rodada de aposta</span>
+        <h1 class="sg" style="font-size:clamp(28px,4.5vw,54px);margin:22px 0 14px;line-height:1.15">Quanto você aposta que acerta a pergunta final?</h1>
+        <p style="color:var(--muted);font-size:16px">Acertou: ganha a aposta. Errou: perde os pontos. Escolha no celular · <span id="anscount">0</span> apostas</p>
+        <div class="timer" style="max-width:460px;margin:22px auto 0"><i id="tbar" style="width:100%"></i></div></div>`;
+    }
+    if (r.type === "order") {
+      const disp = r.q.disp || [0, 1, 2, 3];
+      return `<div class="qhost">
+        <div class="meta">
+          <span class="pill">🔀 Ordene</span>
+          <span class="pill hot"><span id="anscount">0</span> / ${this.roster().length} enviaram</span>
+        </div>
+        <div class="timer" id="timerwrap"><i id="tbar" style="width:100%"></i></div>
+        <h1>${esc(r.q.p)}</h1>
+        <div class="optgrid">
+          ${disp.map((di, i) => `<div class="opt opt-${i % 4}" style="animation-delay:${i * 0.07}s"><span class="shape">${OPT[i % 4].shape}</span><span class="txt">${esc(r.q.items[di])}</span></div>`).join("")}
+        </div>
+        <p style="text-align:center;color:var(--muted);margin-top:18px">Monte a sequência certa no celular 📱</p></div>`;
+    }
     const total = this.roteiro.filter((x) => x.type === "quiz").length;
     const qn = this.roteiro.slice(0, this.ri + 1).filter((x) => x.type === "quiz").length;
+    const pill = r.type === "poll" ? "🗳 Votação da plateia" : r.type === "vm" ? "🔎 Verdade ou Mito" : `Pergunta ${qn} / ${total}${r.double ? " · ✖2 VALENDO DOBRO" : ""}`;
     return `<div class="qhost">
       <div class="meta">
-        <span class="pill">${r.type === "poll" ? "🗳 Votação da plateia" : `Pergunta ${qn} / ${total}`}</span>
+        <span class="pill ${r.double ? "hot" : ""}">${pill}</span>
         <span class="pill hot"><span id="anscount">0</span> / ${this.roster().length} responderam</span>
       </div>
       <div class="timer" id="timerwrap"><i id="tbar" style="width:100%"></i></div>
       <h1>${esc(r.q.p)}</h1>
-      <div class="optgrid">
+      <div class="optgrid" ${r.q.o.length === 2 ? 'style="grid-template-columns:1fr 1fr;max-width:760px;margin:0 auto"' : ""}>
         ${r.q.o.map((o, i) => `<div class="opt opt-${i}" style="animation-delay:${i * 0.07}s"><span class="shape">${OPT[i].shape}</span><span class="txt">${esc(o)}</span></div>`).join("")}
       </div></div>`;
   },
@@ -1051,7 +1182,7 @@ const Host = {
     const bar = qs("#tbar");
     if (!bar) return;
     const r = this.roteiro[this.ri];
-    const dur = r.type === "rate" ? T.RATE : r.type === "reflex" ? T.RXWINDOW : T.QUESTION;
+    const dur = this.playDur(r);
     const pct = clamp(((this.endsAt - Date.now()) / dur) * 100, 0, 100);
     bar.style.width = pct + "%";
     const w = qs("#timerwrap");
@@ -1078,12 +1209,25 @@ const Host = {
           : `<p style="color:var(--muted)">Ninguém tocou a tempo 😅</p>`}
         </div></div>`;
     }
+    if (rv.type === "bet") {
+      return `<div><span class="pill hot">🎲 Apostas fechadas</span>
+        <div class="rate-big grad-text sg anim-zoom">${rv.total}</div>
+        <p style="color:var(--muted);font-size:16px">pontos em jogo · ${rv.nB} jogador${rv.nB === 1 ? "" : "es"} apostaram · tudo se resolve na pergunta final!</p></div>`;
+    }
+    if (rv.type === "order") {
+      return `<div><span class="pill hot">🔀 A ordem certa era</span>
+        <div class="rxlist">
+          ${rv.items.map((it, i) => `<div class="rxrow ${i === 0 ? "first" : ""}" style="animation-delay:${i * 0.12}s">
+            <span class="nm">${i + 1}º ${esc(it)}</span></div>`).join("")}
+        </div>
+        <p style="color:var(--muted);margin-top:16px">${rv.perfect} de ${rv.n} jogador${rv.n === 1 ? "" : "es"} acertaram a sequência completa (+300 de bônus)</p></div>`;
+    }
     const isPoll = rv.type === "poll";
     const totV = Math.max(1, rv.dist.reduce((a, b) => a + b, 0));
     const maxD = Math.max(1, ...rv.dist);
     const lb = rv.leaderboard || [];
     return `<div class="reveal">
-      <div style="text-align:center"><span class="pill">${isPoll ? "🗳 A plateia decidiu" : "Resultado"}</span></div>
+      <div style="text-align:center"><span class="pill ${rv.double ? "hot" : ""}">${isPoll ? "🗳 A plateia decidiu" : rv.double ? "Resultado · valeu DOBRO ✖2" : "Resultado"}</span></div>
       <h2 class="sg">${esc(r.q.p)}</h2>
       <div class="grid2">
         <div class="bars">
@@ -1144,7 +1288,7 @@ const Host = {
   buildReport() {
     const s = this.stats;
     const nPart = Object.keys(this.names).length;
-    const quiz = s.rounds.filter((r) => r.type === "quiz");
+    const quiz = s.rounds.filter((r) => r.type === "quiz" || r.type === "vm");
     const respostas = quiz.reduce((a, r) => a + (r.respostas || 0), 0);
     const acerto = quiz.length ? Math.round(quiz.reduce((a, r) => a + (r.pctAcerto || 0), 0) / quiz.length) : 0;
     const dificil = quiz.slice().sort((a, b) => (a.pctAcerto || 0) - (b.pctAcerto || 0))[0] || null;
@@ -1158,6 +1302,7 @@ const Host = {
     return {
       v: 1, code: this.code, marca: this.cfgBrand.marca, showName: this.cfgBrand.showName,
       savedAt: new Date().toISOString(),
+      roundTypes: s.rounds.map((x) => x.type),
       nPart, respostas, acerto, dificil, tempo, reflex, polls, rate, rxTotal, topEmoji, durMin,
       top: this.leaderboard().slice(0, 3).map((t) => ({ name: t.name, avatar: t.avatar, score: t.score })),
     };
@@ -1396,7 +1541,7 @@ const Player = {
     this._sig = sig;
     if (st.ri !== this.lastRi) {
       this.lastRi = st.ri;
-      this.myAnswer = null; this.tooEarly = false;
+      this.myAnswer = null; this.tooEarly = false; this.orderSeq = [];
       clearTimeout(this.timers.go);
       if (st.roundType === "reflex" && st.goAt) {
         const wait = Math.max(0, st.goAt - (Date.now() + this.clockOffset));
@@ -1410,7 +1555,7 @@ const Player = {
       }
     }
     this.render();
-    if (st.phase === "reveal" && st.reveal && st.reveal.type === "quiz" && this.myAnswer !== null && this.myAnswer >= 0 && !this._fb) {
+    if (st.phase === "reveal" && st.reveal && (st.reveal.type === "quiz" || st.reveal.type === "vm") && typeof this.myAnswer === "number" && this.myAnswer >= 0 && !this._fb) {
       this._fb = true;
       if (this.myAnswer === st.reveal.correct) { SFX.right(); vibrate([50, 40, 90]); }
       else { SFX.wrong(); vibrate(150); }
@@ -1488,8 +1633,41 @@ const Player = {
     } else if (st.phase === "count") {
       const t = st.roundType === "reflex" ? ["⚡", "Modo Reflexo!", "Toque SÓ quando a tela ficar verde"]
         : st.roundType === "rate" ? ["⭐", "Avaliação!", "Dê sua nota pra experiência"]
+        : st.roundType === "vm" ? ["🔎", "Verdade ou Mito!", "Só duas opções, escolha bem"]
+        : st.roundType === "order" ? ["🔀", "Ordene!", "Toque nos itens na ordem certa"]
+        : st.roundType === "bet" ? ["🎲", "Aposta!", "Quanto você confia na sua última resposta?"]
+        : st.double ? ["✖2", "VALENDO DOBRO!", "A pergunta final vem aí..."]
         : ["🧠", "Prepara!", "A pergunta vem aí..."];
       body = center(t[0], t[1], t[2]);
+    } else if (st.phase === "play" && st.roundType === "bet") {
+      const AMT_LBL = ["Sem aposta", "100 pontos", "300 pontos", "500 pontos"];
+      body = this.myAnswer === null
+        ? `<div>
+            <p class="qmeta">🎲 Aposta</p>
+            <p class="qphone">Quanto você aposta que acerta a pergunta final?</p>
+            <div class="padgrid">${AMT_LBL.map((l, i) => `<button class="pad pad-${i}" data-i="${i}"><span class="shape">${["🙅", "🎲", "💰", "🚀"][i]}</span><span class="txt">${l}</span></button>`).join("")}</div>
+            <p style="color:var(--muted);font-size:13px;margin-top:12px;text-align:center">Acertou: ganha a aposta. Errou: perde os pontos.</p>
+          </div>`
+        : center("🎲", "Aposta registrada!", "Valendo na pergunta final. Confia!", true);
+    } else if (st.phase === "play" && st.roundType === "order") {
+      if (this.myAnswer !== null) {
+        body = center("🔀", "Sequência enviada!", "Olha o telão pra conferir a ordem certa.");
+      } else {
+        const disp = (st.q && st.q.disp) || [0, 1, 2, 3];
+        const items = (st.q && st.q.items) || [];
+        const seq = this.orderSeq || [];
+        body = `<div>
+          <p class="qmeta">🔀 Toque nos itens na ordem certa</p>
+          <p class="qphone">${esc(st.q ? st.q.p : "")}</p>
+          <div class="ordlist">
+            ${disp.map((di) => {
+              const pos = seq.indexOf(di);
+              return `<button class="ordit ${pos >= 0 ? "sel" : ""}" data-di="${di}"><span class="ordn sg">${pos >= 0 ? (pos + 1) + "º" : "·"}</span><span>${esc(items[di] || "")}</span></button>`;
+            }).join("")}
+          </div>
+          <button class="btn btn-mini" id="ord-undo" style="margin-top:12px" ${seq.length ? "" : "disabled"}>↩ desfazer</button>
+        </div>`;
+      }
     } else if (st.phase === "play" && st.roundType === "rate") {
       body = this.myAnswer === null
         ? `<div class="center">
@@ -1498,11 +1676,12 @@ const Player = {
             <p style="color:var(--muted);font-size:13px;margin-top:14px">toque na quantidade de estrelas · +50 pts</p></div>`
         : center("⭐".repeat(clamp(this.myAnswer, 1, 5)), "Valeu!", "Sua nota entrou no telão.", true);
     } else if (st.phase === "play") {
+      const opts = st.q && st.q.o ? st.q.o : ["", "", "", ""];
       body = this.myAnswer === null
         ? `<div>
-            <p class="qmeta">${st.roundType === "poll" ? "🗳 Vote!" : "Responda!"}</p>
+            <p class="qmeta">${st.roundType === "poll" ? "🗳 Vote!" : st.double ? "✖2 Valendo DOBRO!" : "Responda!"}</p>
             <p class="qphone">${esc(st.q ? st.q.p : "Olha o telão!")}</p>
-            <div class="padgrid">${OPT.map((o, i) => `<button class="pad pad-${i}" data-i="${i}"><span class="shape">${o.shape}</span>${st.q ? `<span class="txt">${esc(st.q.o[i])}</span>` : ""}</button>`).join("")}</div>
+            <div class="padgrid">${opts.map((o, i) => `<button class="pad pad-${i}" data-i="${i}"><span class="shape">${OPT[i].shape}</span>${st.q ? `<span class="txt">${esc(o)}</span>` : ""}</button>`).join("")}</div>
           </div>`
         : center("⚡", "Enviado!", "Quanto mais rápido, mais pontos. Olha o telão.");
     } else if (st.phase === "reveal") {
@@ -1513,6 +1692,24 @@ const Player = {
       if (!rv) body = center("👀", "Olha o telão!", "");
       else if (rv.type === "rate") body = center("⭐", "Nota do público: " + (rv.avg ? rv.avg.toFixed(1) : "..."), "Prepara pro pódio!", true);
       else if (rv.type === "poll") body = center("🗳", "+100 pts", rank ? `Você está em ${rank.pos}º` : "A plateia decidiu!", true);
+      else if (rv.type === "bet") {
+        const mine = this.answers[st.ri];
+        const amt = mine && Number.isInteger(mine.c) ? BET_AMOUNTS[mine.c] || 0 : 0;
+        body = amt
+          ? center("🎲", amt + " pontos na mesa", "Tudo se resolve na pergunta final!", true)
+          : center("🙅", "Sem aposta", "Jogando de boa na pergunta final.");
+      }
+      else if (rv.type === "order") {
+        const mine = this.answers[st.ri];
+        if (!mine || !mine.perm) body = center("⏱", "Tempo esgotado", "Prepara pra próxima!");
+        else {
+          let hits = 0;
+          for (let i = 0; i < 4; i++) if (mine.perm[i] === i) hits++;
+          body = hits === 4
+            ? center("🏆", "Sequência perfeita!", "+1300 pts" + (rank ? ` · você está em ${rank.pos}º` : ""), true)
+            : center("🔀", hits + " de 4 na posição certa", "+" + (hits * 250) + " pts" + (rank ? ` · ${rank.pos}º lugar` : ""), hits > 0);
+        }
+      }
       else if (rv.type === "reflex") {
         const mine = this.answers[st.ri];
         body = mine && typeof mine.ms === "number"
@@ -1550,6 +1747,24 @@ const Player = {
       this.render();
     });
     qsa(".rxbar button").forEach((b) => b.onclick = () => this.sendRx(b.dataset.e));
+    qsa(".ordit").forEach((b) => b.onclick = () => {
+      if (this.myAnswer !== null || !this.st || this.st.phase !== "play") return;
+      const di = +b.dataset.di;
+      if (!this.orderSeq) this.orderSeq = [];
+      if (this.orderSeq.includes(di)) return;
+      this.orderSeq.push(di);
+      vibrate(20); SFX.pop();
+      if (this.orderSeq.length === 4) {
+        this.myAnswer = "ok";
+        this.answer({ perm: this.orderSeq.slice(), at: Date.now() });
+        vibrate(60);
+      }
+      this.render();
+    });
+    const ou = qs("#ord-undo");
+    if (ou) ou.onclick = () => {
+      if (this.orderSeq && this.orderSeq.length && this.myAnswer === null) { this.orderSeq.pop(); this.render(); }
+    };
   },
 };
 
