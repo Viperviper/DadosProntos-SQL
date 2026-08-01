@@ -498,6 +498,34 @@ const Leads = {
     return rows.length;
   },
 };
+/* ---------------- histórico de shows (métricas por ativação) ---------------- */
+const ShowStore = {
+  KEY: "t3i-arena-shows",
+  localList() {
+    try { return JSON.parse(localStorage.getItem(this.KEY)) || []; } catch (e) { return []; }
+  },
+  async save(rec) {
+    try {
+      const l = this.localList();
+      l.unshift(rec);
+      localStorage.setItem(this.KEY, JSON.stringify(l.slice(0, 30)));
+    } catch (e) {}
+    if (supa) {
+      try { await supa.from("arena_shows").insert({ room: rec.code, marca: rec.marca, data: rec }); }
+      catch (e) { console.warn("show save falhou", e); }
+    }
+  },
+  async list() {
+    if (supa) {
+      try {
+        const { data } = await supa.from("arena_shows").select("data").order("created_at", { ascending: false }).limit(30);
+        if (data && data.length) return data.map((d) => d.data).filter(Boolean);
+      } catch (e) {}
+    }
+    return this.localList();
+  },
+};
+
 /* ================================================================ HOST (TELÃO) ================================================================ */
 
 const Host = {
@@ -603,7 +631,7 @@ const Host = {
     this.code = newCode();
     this.scores = {}; this.streaks = {}; this.names = {}; this.answers = {}; this.rxCount = {}; this.banned = {};
     this.stats = { rounds: [], startedAt: 0 };
-    this.phase = "lobby"; this.ri = 0; this.reveal = null; this.paused = false;
+    this.phase = "lobby"; this.ri = 0; this.reveal = null; this.paused = false; this._saved = false;
     applyTheme(this.cfgBrand.c1, this.cfgBrand.c2);
     FX.ambient(this.cfgBrand.c1, this.cfgBrand.c2);
     this.tr = makeTransport(this.code, { pid: "host", role: "host" });
@@ -881,6 +909,7 @@ const Host = {
   goPodium() {
     this.phase = "podium"; this.endsAt = 0;
     this.reveal = { type: "final", leaderboard: this.leaderboard() };
+    if (!this._saved) { this._saved = true; ShowStore.save(this.buildReport()); }
     speak(this.content.locutor.podio);
     const top = this.reveal.leaderboard;
     if (top[0]) this.timers.champ = setTimeout(() => speak(`E o grande campeão é... ${top[0].name}!`), 4400);
@@ -1126,11 +1155,16 @@ const Host = {
     const rxTotal = Object.values(this.rxCount).reduce((a, b) => a + b, 0);
     const topEmoji = Object.entries(this.rxCount).sort((a, b) => b[1] - a[1])[0] || null;
     const durMin = s.startedAt ? Math.max(1, Math.round((Date.now() - s.startedAt) / 60000)) : 0;
-    return { nPart, respostas, acerto, dificil, tempo, reflex, polls, rate, rxTotal, topEmoji, durMin, top: this.leaderboard().slice(0, 3) };
+    return {
+      v: 1, code: this.code, marca: this.cfgBrand.marca, showName: this.cfgBrand.showName,
+      savedAt: new Date().toISOString(),
+      nPart, respostas, acerto, dificil, tempo, reflex, polls, rate, rxTotal, topEmoji, durMin,
+      top: this.leaderboard().slice(0, 3).map((t) => ({ name: t.name, avatar: t.avatar, score: t.score })),
+    };
   },
   reportText(r) {
     const L = [
-      `📊 Relatório · ${this.cfgBrand.showName}`,
+      `📊 Relatório · ${r.showName}`,
       `Duração: ${r.durMin} min ao vivo`, "",
       `• Participantes: ${r.nPart} (todos com cadastro = leads)`,
       `• Respostas coletadas: ${r.respostas}`,
@@ -1145,19 +1179,29 @@ const Host = {
     L.push("", "🏆 Pódio: " + r.top.map((t, i) => `${i + 1}º ${t.name} (${t.score})`).join(" · "));
     return L.join("\n");
   },
-  renderReport() {
-    const r = this.buildReport();
+  renderReport() { this.renderReportFrom(this.buildReport(), { live: true }); },
+  renderReportFrom(r, opts) {
+    opts = opts || {};
+    const live = !!opts.live;
+    const when = r.savedAt ? new Date(r.savedAt).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" }) : "";
     const kpi = (k, v, d, i) => `<div class="card kpi" style="animation-delay:${i * 0.06}s"><div class="k">${k}</div><div class="v sg">${v}</div><div class="d">${d}</div></div>`;
-    app.innerHTML = this.topbarHtml() + `
+    app.innerHTML = (live ? this.topbarHtml() : `
+      <div class="topbar">
+        <span class="brand sg">T<em>3</em>i <span style="font-weight:500;color:var(--muted)">ARENA</span><span class="sub">histórico</span></span>
+      </div>`) + `
       <div class="stage"><div class="stage-inner report">
+        <div class="print-head">
+          <b>T3i Experience</b> · Relatório da ativação · ${esc(r.showName)}${when ? " · " + when : ""}
+        </div>
         <div class="rhead">
           <div><span class="pill hot">📊 Relatório da ativação</span>
-            <h1 class="sg">${esc(this.cfgBrand.showName)}</h1>
-            <p class="rsub">${r.durMin} min de show ao vivo · dados coletados em tempo real</p></div>
+            <h1 class="sg">${esc(r.showName)}</h1>
+            <p class="rsub">${r.durMin} min de show ao vivo · sala ${esc(r.code)}${when ? " · " + when : ""}</p></div>
           <div class="actions">
             <button class="btn btn-primary" style="font-size:14px;padding:12px 22px" id="rp-copy">Copiar pro cliente</button>
-            <button class="btn btn-ghost" style="font-size:14px;padding:12px 20px" id="rp-csv">⬇ Leads CSV</button>
-            <button class="btn btn-mini" id="rp-back">← Pódio</button>
+            <button class="btn btn-ghost" style="font-size:14px;padding:12px 20px" id="rp-pdf">🖨 Baixar PDF</button>
+            ${live ? `<button class="btn btn-ghost" style="font-size:14px;padding:12px 20px" id="rp-csv">⬇ Leads CSV</button>` : ""}
+            <button class="btn btn-mini" id="rp-back">${live ? "← Pódio" : "← Histórico"}</button>
           </div>
         </div>
         <div class="kpis">
@@ -1179,16 +1223,21 @@ const Host = {
             ).join("") : `<p style="color:var(--muted)">Sem votações nesta sessão.</p>`}
           </div>
         </div>
+        <div class="card insight" style="margin-top:12px"><div class="t">🏆 Pódio</div>
+          <p>${(r.top || []).map((t, i) => `${i + 1}º ${t.avatar || ""} ${esc(t.name)} (${t.score} pts)`).join(" · ") || "Sem jogadores."}</p>
+        </div>
         <p class="foot">Cada participante entrou com cadastro: esta base é o relatório de leads da marca. Dados e inteligência, pilar T3i.</p>
       </div></div>`;
-    this.bindTopbar();
-    qs("#rp-back").onclick = () => this.render();
+    if (live) this.bindTopbar();
+    qs("#rp-back").onclick = () => live ? this.render() : this.renderHistory();
+    qs("#rp-pdf").onclick = () => window.print();
     qs("#rp-copy").onclick = (e) => {
       navigator.clipboard.writeText(this.reportText(r));
       e.currentTarget.textContent = "Copiado ✓";
       setTimeout(() => { const b = qs("#rp-copy"); if (b) b.textContent = "Copiar pro cliente"; }, 2000);
     };
-    qs("#rp-csv").onclick = async (e) => {
+    const csvBtn = qs("#rp-csv");
+    if (csvBtn) csvBtn.onclick = async (e) => {
       const btn = e.currentTarget;
       const n = await Leads.exportCsv(this.code, this.cfgBrand.marca);
       if (n === 0 && HAS_SUPA) {
@@ -1198,6 +1247,35 @@ const Host = {
         btn.textContent = `⬇ ${n} leads exportados`;
       }
     };
+  },
+
+  /* ---------- histórico de shows ---------- */
+  async renderHistory() {
+    applyTheme(CFG.BRAND_DEFAULT.cor1, CFG.BRAND_DEFAULT.cor2);
+    app.innerHTML = `
+      <div class="topbar">
+        <span class="brand sg">T<em>3</em>i <span style="font-weight:500;color:var(--muted)">ARENA</span><span class="sub">histórico</span></span>
+        <button class="btn-mini btn" id="back">← início</button>
+      </div>
+      <div class="stage"><div class="stage-inner report">
+        <span class="pill hot">📚 Shows anteriores</span>
+        <h1 class="sg" style="margin:12px 0 18px">Histórico de ativações</h1>
+        <div class="col" id="hlist" style="display:flex;flex-direction:column;gap:10px">
+          <p style="color:var(--muted)">Carregando...</p>
+        </div>
+      </div></div>`;
+    qs("#back").onclick = () => Router.landing();
+    const shows = await ShowStore.list();
+    const el = qs("#hlist");
+    if (!el) return;
+    this._history = shows;
+    el.innerHTML = shows.length ? shows.map((s, i) => `
+      <button class="card hrow" data-i="${i}">
+        <span><b class="sg">${esc(s.showName || s.marca || "Show")}</b>
+          <span style="color:var(--muted);font-size:13px;margin-left:8px">sala ${esc(s.code || "?")} · ${s.savedAt ? new Date(s.savedAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : ""}</span></span>
+        <span style="color:var(--muted);font-size:13.5px">${s.nPart || 0} jogadores${s.rate && s.rate.n ? " · ⭐ " + s.rate.avg.toFixed(1) : ""} →</span>
+      </button>`).join("") : `<p style="color:var(--muted)">Nenhum show salvo ainda. Depois do primeiro pódio, o relatório aparece aqui automaticamente.</p>`;
+    qsa(".hrow").forEach((b) => b.onclick = () => this.renderReportFrom(this._history[+b.dataset.i], { live: false }));
   },
 };
 /* ================================================================ JOGADOR (CELULAR) ================================================================ */
@@ -1574,6 +1652,7 @@ const Router = {
         <div class="btns">
           <button class="btn btn-primary" id="go-host">🖥️ Sou o telão · montar o show</button>
           <button class="btn btn-ghost" id="go-player">📱 Entrar pelo celular</button>
+          <button class="btn btn-mini" id="go-history" style="align-self:center">📚 Histórico de shows</button>
         </div>
         ${HAS_SUPA
           ? `<p class="note">Modo produção · Supabase Realtime conectado</p>`
@@ -1581,6 +1660,7 @@ const Router = {
       </div></div>`;
     qs("#go-host").onclick = () => { ac(); Host.renderSetup(); };
     qs("#go-player").onclick = () => { ac(); Player.renderJoin(""); };
+    qs("#go-history").onclick = () => Host.renderHistory();
   },
 };
 

@@ -300,6 +300,33 @@ input,select,textarea{font-family:'Inter Tight',sans-serif}
 .sharecard .tag{margin-top:18px;font-family:'Space Grotesk';font-weight:700;font-size:15px;opacity:.9}
 .share-hint{position:relative;color:rgba(255,255,255,.85);font-size:14.5px;margin-top:18px;font-family:'Space Grotesk';font-weight:600}
 
+/* ---------- histórico ---------- */
+.hrow{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:16px 18px;text-align:left;width:100%;flex-wrap:wrap}
+.hrow:hover{border-color:var(--c1)}
+
+/* ---------- impressão (relatório em PDF com identidade T3i) ---------- */
+.print-head{display:none}
+@media print{
+  body{background:#fff!important;color:#16181D}
+  #fx-particles,#fx-burst,#fx-emoji,.banner,.topbar,.actions,.rxbar{display:none!important}
+  .stage{padding:0}
+  .print-head{
+    display:block;font-family:'Space Grotesk';font-size:12px;letter-spacing:.06em;
+    color:#16181D;border-bottom:3px solid #E84F2C;padding-bottom:10px;margin-bottom:18px;
+  }
+  .print-head b{color:#E84F2C}
+  .report h1{color:#16181D}
+  .report .rsub,.kpi .k,.kpi .d,.insight .t,.report .foot,.pollbar .o,.pollbar b{color:#5A5E66}
+  .pill,.pill.hot{background:#fff;color:#E84F2C;border:1px solid #E84F2C;-webkit-print-color-adjust:exact}
+  .card{background:#fff;border:1px solid #D9DBDF;border-radius:12px}
+  .kpi .v{color:#16181D}
+  .kpi .v.sg,.report h1.sg{-webkit-text-fill-color:initial}
+  .insight p{color:#16181D}
+  .pollbar .tr{background:#EEEFF1}
+  .pollbar .tr i{background:#E84F2C;-webkit-print-color-adjust:exact}
+  .grad-text{background:none;-webkit-text-fill-color:#E84F2C;color:#E84F2C}
+}
+
 /* ---------- painel do operador ---------- */
 .oppanel{max-width:430px;margin:0 auto;width:100%;min-height:100vh;padding:16px;display:flex;flex-direction:column;gap:12px}
 .oppanel .ophead{padding:14px 16px}
