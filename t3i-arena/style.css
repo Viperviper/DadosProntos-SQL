@@ -269,6 +269,13 @@ input,select,textarea{font-family:'Inter Tight',sans-serif}
 .stars button{font-size:40px;padding:4px}
 .rxbar{display:flex;justify-content:center;gap:8px;padding-top:12px;position:relative;z-index:40}
 .rxbar button{font-size:22px;width:46px;height:46px;border-radius:50%;border:1px solid var(--line);background:var(--panel)}
+.ordlist{display:flex;flex-direction:column;gap:10px}
+.ordit{
+  display:flex;align-items:center;gap:12px;background:var(--panel-2);border:1px solid var(--line-2);
+  border-radius:14px;padding:14px 16px;font-size:15px;text-align:left;color:var(--text);width:100%;
+}
+.ordit.sel{background:rgba(232,79,44,.16);border:1.5px solid var(--c1)}
+.ordit .ordn{font-weight:700;min-width:30px;color:var(--c1l)}
 .avgrid{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
 .avgrid button{font-size:24px;padding:8px 0;border-radius:12px;background:var(--panel-2);border:1px solid var(--line-2)}
 .avgrid button.sel{background:rgba(232,79,44,.2);border:2px solid var(--c1)}
