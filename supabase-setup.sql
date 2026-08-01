@@ -51,5 +51,39 @@ create policy "arena_leads_select_auth"
 -- create policy "arena_leads_select_anon"
 --   on public.arena_leads for select to anon using (true);
 
+-- ================================================================
+-- Histórico de shows: cada ativação salva suas métricas (sem PII;
+-- os leads ficam só em arena_leads, ligados pelo campo room)
+-- ================================================================
+create table if not exists public.arena_shows (
+  id uuid primary key default gen_random_uuid(),
+  room text not null,
+  marca text,
+  data jsonb not null,
+  created_at timestamptz default now()
+);
+
+create index if not exists arena_shows_created_idx on public.arena_shows (created_at desc);
+
+alter table public.arena_shows drop constraint if exists arena_shows_room_len;
+alter table public.arena_shows add constraint arena_shows_room_len check (char_length(room) <= 8);
+alter table public.arena_shows drop constraint if exists arena_shows_data_size;
+alter table public.arena_shows add constraint arena_shows_data_size check (pg_column_size(data) < 60000);
+
+alter table public.arena_shows enable row level security;
+
+drop policy if exists "arena_shows_insert_anon" on public.arena_shows;
+create policy "arena_shows_insert_anon"
+  on public.arena_shows for insert
+  to anon
+  with check (true);
+
+-- Métricas agregadas não têm dado pessoal, então o telão pode listar
+drop policy if exists "arena_shows_select_anon" on public.arena_shows;
+create policy "arena_shows_select_anon"
+  on public.arena_shows for select
+  to anon
+  using (true);
+
 -- O jogo em si usa apenas Supabase Realtime (canais de broadcast + presence),
 -- que já vem habilitado por padrão: nenhuma tabela extra é necessária.
