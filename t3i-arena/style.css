@@ -307,6 +307,18 @@ input,select,textarea{font-family:'Inter Tight',sans-serif}
 .sharecard .tag{margin-top:18px;font-family:'Space Grotesk';font-weight:700;font-size:15px;opacity:.9}
 .share-hint{position:relative;color:rgba(255,255,255,.85);font-size:14.5px;margin-top:18px;font-family:'Space Grotesk';font-weight:600}
 
+/* ---------- modo atração ---------- */
+.attract{position:fixed;inset:0;z-index:90;background:var(--bg);display:flex;align-items:center;justify-content:center;cursor:pointer}
+.attract-inner{text-align:center;padding:24px;display:flex;flex-direction:column;align-items:center;gap:18px}
+.attract-inner h1{font-family:'Space Grotesk';font-weight:700;font-size:clamp(44px,8vw,110px);letter-spacing:-.03em;line-height:1}
+.attract-inner .mono{font-family:'Space Grotesk';font-weight:700;font-size:22px;padding:12px 18px;border-radius:16px;background:var(--grad);color:var(--on-c1)}
+.attract-inner .logo-img{height:64px;max-width:220px;object-fit:contain;border-radius:12px;background:rgba(255,255,255,.9);padding:8px 12px}
+.attract .atag{font-size:clamp(20px,3vw,34px);font-weight:600;color:var(--text);min-height:1.4em}
+.attract .ajoin{display:flex;flex-direction:column;align-items:center;gap:10px;margin-top:8px}
+.attract .ajoin .qr{background:#fff;padding:10px;border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.35)}
+.attract .ajoin p{color:var(--muted);font-size:15px}
+.attract .ahint{color:#565A63;font-size:12.5px;margin-top:14px}
+
 /* ---------- histórico ---------- */
 .hrow{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:16px 18px;text-align:left;width:100%;flex-wrap:wrap}
 .hrow:hover{border-color:var(--c1)}

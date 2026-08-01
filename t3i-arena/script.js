@@ -602,7 +602,16 @@ const Host = {
             <div class="colorbox"><input type="color" id="cor1" value="${CFG.BRAND_DEFAULT.cor1}"><span>Cor 1</span></div>
             <div class="colorbox"><input type="color" id="cor2" value="${CFG.BRAND_DEFAULT.cor2}"><span>Cor 2</span></div>
           </div>
-          <input class="inp" id="logo" placeholder="URL do logo pro telão (opcional)" value="${esc(CFG.BRAND_DEFAULT.logoUrl || "")}">
+          <div class="row">
+            <input class="inp" id="logo" placeholder="URL do logo pro telão (opcional)" value="${esc(CFG.BRAND_DEFAULT.logoUrl || "")}">
+            <label class="inp" style="flex:0 0 auto;display:flex;align-items:center;gap:8px;cursor:pointer">📁 arquivo
+              <input type="file" id="logofile" accept="image/png,image/jpeg,image/svg+xml,image/webp" class="hidden">
+            </label>
+          </div>
+          <div id="logoprev-row" class="hidden" style="display:flex;align-items:center;gap:10px">
+            <img id="logoprev" style="height:40px;max-width:140px;object-fit:contain;background:rgba(255,255,255,.9);border-radius:8px;padding:4px 8px" alt="">
+            <button class="link-btn" id="logoclear">remover arquivo</button>
+          </div>
           <div class="row">
             <select class="inp" id="banco">${bankOpts}</select>
             <select class="inp" id="nq"><option value="3">3 perguntas</option><option value="5" selected>5 perguntas</option><option value="6">6 perguntas</option></select>
@@ -625,9 +634,10 @@ const Host = {
             <div class="col" id="qlist"></div>
           </div>
           <button class="btn btn-primary" id="go" disabled>Abrir a arena →</button>
+          <button class="btn btn-ghost" id="attract-btn" style="font-size:14px;padding:13px 24px">✨ Modo atração (tela de espera)</button>
         </div>
       </div></div>`;
-    const st = { reflex: true, poll: true, vm: true, order: true, bet: true, quiz: [] };
+    const st = { reflex: true, poll: true, vm: true, order: true, bet: true, quiz: [], logoData: "" };
     const marcaEl = qs("#marca");
     const loadBank = () => {
       const b = BANKS[qs("#banco").value];
@@ -656,6 +666,34 @@ const Host = {
     qs("#nq").onchange = renderQ;
     marcaEl.oninput = () => { qs("#go").disabled = !marcaEl.value.trim() || st.quiz.length < 2; };
     qs("#add-q").onclick = () => { st.quiz.push({ p: "Nova pergunta", o: ["Opção A", "Opção B", "Opção C", "Opção D"], c: 0 }); renderQ(); };
+    /* logo por arquivo: vira dataURL local, sem depender de URL externa */
+    qs("#logofile").onchange = (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      if (f.size > 400 * 1024) { showBanner("Logo muito pesado: use um arquivo de até 400KB", 5000); e.target.value = ""; return; }
+      const rd = new FileReader();
+      rd.onload = () => {
+        st.logoData = rd.result;
+        qs("#logoprev").src = st.logoData;
+        qs("#logoprev-row").classList.remove("hidden");
+      };
+      rd.readAsDataURL(f);
+    };
+    qs("#logoclear").onclick = () => {
+      st.logoData = "";
+      qs("#logofile").value = "";
+      qs("#logoprev-row").classList.add("hidden");
+    };
+    qs("#attract-btn").onclick = () => {
+      const marca = marcaEl.value.trim();
+      this.renderAttract({
+        marca: marca || CFG.BRAND_DEFAULT.marca,
+        c1: qs("#cor1").value, c2: qs("#cor2").value,
+        logoUrl: st.logoData || qs("#logo").value.trim(),
+        showName: marca ? "Arena " + marca : "T3i ARENA",
+        slogan: qs("#slogan").value.trim(),
+      });
+    };
     qs("#ai-q").onclick = async (e) => {
       const btn = e.currentTarget;
       if (!CFG.AI_PROXY_URL) {
@@ -697,7 +735,7 @@ const Host = {
       const showName = `Arena ${marca}`;
       this.cfgBrand = {
         marca, c1: qs("#cor1").value, c2: qs("#cor2").value,
-        logoUrl: qs("#logo").value.trim(), showName,
+        logoUrl: st.logoData || qs("#logo").value.trim(), showName,
         slogan: qs("#slogan").value.trim() || `A experiência ${marca} que faz o público parar, participar e lembrar.`,
       };
       this.content = { locutor: locutorPack(marca, showName) };
@@ -722,6 +760,46 @@ const Host = {
       this.startRoom();
     };
     loadBank();
+  },
+
+  /* ---------- modo atração (tela de espera entre sessões) ---------- */
+  renderAttract(b) {
+    applyTheme(b.c1, b.c2);
+    FX.ambient(b.c1, b.c2);
+    const tags = ["🧠 Quiz valendo pontos", "⚡ Reflexo em milissegundos", "🗳 A plateia decide ao vivo", "🎲 Aposte na sua resposta", "🏆 Pódio com fogos", "📱 Seu celular é o controle"];
+    const ov = document.createElement("div");
+    ov.className = "attract";
+    ov.innerHTML = `
+      <div class="attract-inner">
+        ${b.logoUrl ? `<img class="logo-img" src="${esc(b.logoUrl)}" alt="">` : `<span class="mono sg">${monogram(b.marca)}</span>`}
+        <h1 class="grad-text sg">${esc(b.showName)}</h1>
+        <p class="atag sg anim-pop" id="atag">${tags[0]}</p>
+        <div class="ajoin">
+          <div class="qr" id="attract-qr"></div>
+          <p>Escaneie e aguarde · o show já vai começar</p>
+        </div>
+        <p class="ahint">toque na tela pra voltar à montagem</p>
+      </div>`;
+    document.body.appendChild(ov);
+    let i = 0;
+    clearInterval(this.timers.attract);
+    this.timers.attract = setInterval(() => {
+      const el = qs("#atag", ov);
+      if (!el) return clearInterval(this.timers.attract);
+      i = (i + 1) % tags.length;
+      el.textContent = tags[i];
+      el.classList.remove("anim-pop"); void el.offsetWidth; el.classList.add("anim-pop");
+    }, 3500);
+    try {
+      if (window.QRCode) new window.QRCode(qs("#attract-qr", ov), { text: location.href, width: 148, height: 148, colorDark: "#0D0E12", colorLight: "#FFFFFF" });
+      else qs(".ajoin", ov).style.display = "none";
+    } catch (e) { qs(".ajoin", ov).style.display = "none"; }
+    ov.onclick = () => {
+      clearInterval(this.timers.attract);
+      FX.stopAmbient();
+      applyTheme(CFG.BRAND_DEFAULT.cor1, CFG.BRAND_DEFAULT.cor2);
+      ov.remove();
+    };
   },
 
   /* ---------- sala ---------- */
@@ -890,6 +968,9 @@ const Host = {
       this.paused = false;
       this.startCount(this.ri);
     }
+    else if (m.cmd === "voice") { VoiceSt.enabled = !VoiceSt.enabled; if (!VoiceSt.enabled) try { window.speechSynthesis.cancel(); } catch (e) {} }
+    else if (m.cmd === "mute") { AudioSt.muted = !AudioSt.muted; }
+    else if (m.cmd === "exit") { this.exitRoom(); }
     else if (m.cmd === "emoji" && (RX_EMOJIS.includes(m.emoji) || m.emoji === "🎉")) {
       this.rxCount[m.emoji] = (this.rxCount[m.emoji] || 0) + 3;
       FX.emojiDrop(m.emoji, 3);
@@ -1088,12 +1169,13 @@ const Host = {
           ${this.phase !== "lobby" ? `<span class="sub">${lbl} · sala ${this.code}${this.tr && this.tr.mode === "local" ? " · demo" : ""}</span>` : ""}
         </span>
         <div class="actions">
+          ${this.opConnected ? `<span class="pill">🎛 operador conectado</span>` : `
           <button class="btn btn-mini" id="tb-op">🎛 operador</button>
           <button class="btn btn-mini" id="tb-voice">${VoiceSt.enabled ? "🎙 locutor" : "🎙 off"}</button>
           <button class="btn btn-mini" id="tb-mute">${AudioSt.muted ? "🔇" : "🔊"}</button>
           ${this.phase === "play" || this.phase === "reveal" ? `<button class="btn btn-mini" id="tb-pause">${this.paused ? "▶ retomar" : "⏸ pausar"}</button>` : ""}
           ${this.phase === "play" ? `<button class="btn btn-mini" id="tb-skip">⏭ encerrar</button>` : ""}
-          <button class="btn btn-mini" id="tb-exit">Sair</button>
+          <button class="btn btn-mini" id="tb-exit">Sair</button>`}
         </div>
       </div>`;
   },
@@ -1105,6 +1187,10 @@ const Host = {
     b("#tb-skip", () => this.skip());
     b("#tb-pause", () => this.togglePause());
     b("#tb-exit", () => this.exitRoom());
+    /* escape hatch do telão limpo: se a janela do operador morrer sem avisar,
+       dois cliques na marca trazem os controles de volta */
+    const br = qs(".topbar .brand");
+    if (br) br.ondblclick = () => { this.opConnected = false; this.renderTopbar(); };
   },
   renderTopbar() {
     const tb = qs(".topbar");
@@ -1888,9 +1974,17 @@ const Operator = {
               </div>`).join("") : `<p style="color:var(--muted);font-size:13.5px">Ninguém entrou ainda.</p>`}
           </div>
         </div>
-        <p style="color:var(--muted);font-size:12px;text-align:center">Os comandos valem na hora. O telão segue limpo, sem botões expostos ao público.</p>
+        <div class="opgrid">
+          <button class="btn btn-ghost opbtn" data-cmd="voice">🎙 Locutor on/off</button>
+          <button class="btn btn-ghost opbtn" data-cmd="mute">🔊 Som on/off</button>
+          <button class="btn btn-ghost opbtn" data-cmd-confirm="exit">🚪 Encerrar sala</button>
+        </div>
+        <p style="color:var(--muted);font-size:12px;text-align:center">Os comandos valem na hora. O telão segue limpo, sem botões expostos ao público. Se este painel fechar sem avisar, dois cliques na marca do telão trazem os controles de volta.</p>
       </div>`;
     qsa("[data-cmd]").forEach((b) => b.onclick = () => this.cmd(b.dataset.cmd));
+    qsa("[data-cmd-confirm]").forEach((b) => b.onclick = () => {
+      if (confirm("Encerrar a sala no telão? O show acaba pra todo mundo.")) this.cmd(b.dataset.cmdConfirm);
+    });
     qsa("[data-emoji]").forEach((b) => b.onclick = () => this.cmd("emoji", { emoji: b.dataset.emoji }));
     qsa("[data-kick]").forEach((b) => b.onclick = () => {
       if (confirm("Expulsar este jogador da sala?")) this.cmd("kick", { pid: b.dataset.kick });
