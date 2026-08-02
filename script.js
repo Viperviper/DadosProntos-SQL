@@ -1030,7 +1030,7 @@ const Host = {
     this.code = newCode();
     this.scores = {}; this.streaks = {}; this.names = {}; this.answers = {}; this.rxCount = {}; this.banned = {};
     this.stats = { rounds: [], startedAt: 0 };
-    this.phase = "lobby"; this.ri = 0; this.reveal = null; this.paused = false; this._saved = false;
+    this.phase = "lobby"; this.ri = 0; this.att = 0; this.reveal = null; this.paused = false; this._saved = false;
     applyTheme(this.cfgBrand.c1, this.cfgBrand.c2);
     FX.ambient(this.cfgBrand.c1, this.cfgBrand.c2);
     this.tr = makeTransport(this.code, { pid: "host", role: "host" });
@@ -1130,6 +1130,15 @@ const Host = {
       if (!this.answers[m.ri][m.pid]) {
         this.answers[m.ri][m.pid] = a;
         this.updateAnsweredCounter();
+        /* todo mundo respondeu: encerra a rodada em 1,5s em vez de esperar
+           o relógio, mantendo o ritmo do show (reflexo tem janela própria) */
+        const r = this.roteiro[this.ri];
+        if (r && r.type !== "reflex" && !this.paused) {
+          const total = this.roster().length;
+          if (total > 0 && Object.keys(this.answers[m.ri]).length >= total && this.endsAt - Date.now() > 1500) {
+            this.endsAt = Date.now() + 1500;
+          }
+        }
       }
     }
   },
@@ -1171,7 +1180,7 @@ const Host = {
     this.tr.send({
       type: "state",
       st: {
-        phase: this.phase, ri: this.ri, total: this.roteiro.length,
+        phase: this.phase, ri: this.ri, att: this.att || 0, total: this.roteiro.length,
         roundType: r ? r.type : "quiz", q: r && r.q ? r.q : null, double: !!(r && r.double),
         endsAt: this.endsAt, goAt: this.goAt, hostNow: Date.now(),
         brand: { marca: this.cfgBrand.marca, c1: this.cfgBrand.c1, c2: this.cfgBrand.c2, showName: this.cfgBrand.showName, lang: this.cfgBrand.lang },
@@ -1247,6 +1256,9 @@ const Host = {
     this.startCount(0);
   },
   startCount(i) {
+    /* att = época da tentativa: repetição da mesma rodada incrementa, e é
+       isso que faz os celulares liberarem a resposta de novo */
+    this.att = i === this.ri && this.phase !== "lobby" ? (this.att || 0) + 1 : 0;
     this.ri = i; this.phase = "count"; this.reveal = null;
     const r = this.roteiro[i];
     this.endsAt = Date.now() + T.COUNT;
@@ -1393,7 +1405,7 @@ const Host = {
     if (top[0]) this.timers.champ = setTimeout(() => speak(this.content.locutor.campeao(top[0].name)), 4400);
     this.pushState(); this.render();
   },
-  skip() { this.endsAt = Date.now() - 1; },
+  skip() { this.paused = false; this.endsAt = Date.now() - 1; },
   togglePause() {
     this.paused = !this.paused;
     if (this.paused) this._pauseLeft = this.endsAt - Date.now();
@@ -1501,8 +1513,10 @@ const Host = {
       ? roster.map((p) => `<span class="chip">${p.avatar} ${esc(p.name)}</span>`).join("")
       : `<span style="color:var(--muted);font-size:15px">${L().hostWaiting}</span>`;
     qs("#start").onclick = () => { ac(); this.start(); };
+    /* o QR já entra com a sala preenchida: escaneou, só cadastrar e jogar */
+    const joinUrl = location.origin + location.pathname + "?sala=" + this.code + "&lang=" + (this.cfgBrand.lang || "pt");
     try {
-      if (window.QRCode) new window.QRCode(qs("#qr"), { text: location.href, width: 132, height: 132, colorDark: "#0D0E12", colorLight: "#FFFFFF" });
+      if (window.QRCode) new window.QRCode(qs("#qr"), { text: joinUrl, width: 132, height: 132, colorDark: "#0D0E12", colorLight: "#FFFFFF" });
       else qs("#qr").parentElement.style.display = "none";
     } catch (e) { qs("#qr").parentElement.style.display = "none"; }
   },
@@ -1881,7 +1895,7 @@ const Player = {
       this.tr.send({ type: "hello", pid: this.pid });
     };
     vibrate(60);
-    this.st = null; this.answers = {}; this.lastRi = -1; this._sig = "";
+    this.st = null; this.answers = {}; this.lastRk = ""; this._sig = "";
     this.render();
     /* se não chegar estado nem no primeiro heartbeat, a sala não existe */
     clearTimeout(this.timers.nf);
@@ -1922,12 +1936,15 @@ const Player = {
     }
     /* heartbeat com o mesmo estado não re-renderiza (evita piscar a tela
        e atrapalhar um toque em andamento); só atualiza o relógio acima */
-    const sig = st.phase + "|" + st.ri + "|" + (st.reveal ? st.reveal.type : "");
+    const sig = st.phase + "|" + st.ri + "|" + (st.att || 0) + "|" + (st.reveal ? st.reveal.type : "");
     if (!first && sig === this._sig) return;
     this._sig = sig;
-    if (st.ri !== this.lastRi) {
-      this.lastRi = st.ri;
+    /* nova rodada OU repetição da mesma (att muda): libera a resposta */
+    const rk = st.ri + ":" + (st.att || 0);
+    if (rk !== this.lastRk) {
+      this.lastRk = rk;
       this.myAnswer = null; this.tooEarly = false; this.orderSeq = [];
+      if (st.att) delete this.answers[st.ri];
       clearTimeout(this.timers.go);
       if (st.roundType === "reflex" && st.goAt) {
         const wait = Math.max(0, st.goAt - (Date.now() + this.clockOffset));
@@ -2018,7 +2035,7 @@ const Player = {
       body = center(this.avatar, L().inTitle, L().inSub);
     } else if (st.phase === "count") {
       const C = L().count;
-      const t = C[st.roundType] || (st.double ? C.dbl : C.quiz);
+      const t = st.double ? C.dbl : (C[st.roundType] || C.quiz);
       body = center(t[0], t[1], t[2]);
     } else if (st.phase === "play" && st.roundType === "bet") {
       body = this.myAnswer === null
