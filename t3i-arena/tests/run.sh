@@ -11,7 +11,7 @@ cp config-demo.js www/demo/config.js
 cp config-prod.js www/prod/config.js
 cp config-load.js www/load/config.js
 NP="${NODE_PATH:-$(npm root -g)}"
-for t in smoke smoke-op smoke-hist smoke-modos smoke-ai smoke-telao smoke-load smoke-i18n smoke-pwa; do
+for t in smoke smoke-unit smoke-score smoke-op smoke-hist smoke-modos smoke-ai smoke-telao smoke-load smoke-i18n smoke-pwa; do
   echo "=== $t ==="
   NODE_PATH="$NP" node "$t.js"
 done

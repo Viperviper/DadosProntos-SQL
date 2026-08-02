@@ -3,6 +3,8 @@
 Suite de smoke em Playwright (Chromium headless) cobrindo os dois modos:
 
 - `smoke.js`: demo (show completo com bots) e produção (stub do Supabase: reconexão com backoff, pid persistido, sala inexistente)
+- `smoke-unit.js`: 34 asserções de unidade das regras de pontuação (`window.__arena.Scoring`)
+- `smoke-score.js`: pontuação autoritativa de ponta a ponta contra mock fiel do contrato da Edge Function (token da sala, registro de rodada, primeira resposta vale, reveal pontuando só pelo servidor, celular postando na função)
 - `smoke-op.js`: painel do operador (start, pausar, repetir rodada com época att, expulsar, encerrar etapa, emoji)
 - `smoke-hist.js`: histórico de shows e relatório (ao vivo e reaberto)
 - `smoke-modos.js`: roteiro completo com quiz, reflexo, V ou Mito, Ordene, votação, aposta, dobro e avaliação

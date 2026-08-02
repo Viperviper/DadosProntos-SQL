@@ -45,6 +45,16 @@ O app é um PWA: no celular o público pode adicionar à tela inicial, e o shell
 - A base de leads é protegida por padrão: o `select` exige usuário autenticado, então em produção o CSV oficial sai pelo painel do Supabase (Table Editor > Export). No modo demonstração o CSV local continua funcionando direto no telão. Quem aceitar o risco pode reabrir a policy de select no `supabase-setup.sql` (comentada no fim do arquivo).
 - O host valida toda resposta que chega no canal: fase e rodada corretas, payload íntegro, horário carimbado pelo relógio do telão (adiantar o relógio do celular não compra pontos de velocidade) e emojis com limite de 1 por segundo por jogador. Para blindagem completa contra client forjado, o caminho é mover a pontuação para uma Edge Function, previsto no backlog do `CLAUDE.md`.
 
+## Pontuação autoritativa (recomendado quando o prêmio tem valor)
+
+Por padrão a pontuação roda no telão, e o canal Realtime é aberto a quem tem a anon key (que é pública por design). Para ativações com prêmio de valor, ative a Edge Function `arena-score`:
+
+1. Rode `supabase-functions/arena-score/schema.sql` no SQL Editor.
+2. `supabase functions deploy arena-score --no-verify-jwt` (o código está em `supabase-functions/arena-score/`).
+3. Aponte `SCORE_URL` no `config.js` para `https://SEU-PROJETO.supabase.co/functions/v1/arena-score`.
+
+Com ela ligada: cada resposta é carimbada pelo relógio do servidor (adiantar o relógio do celular ou forjar mensagens no canal não compra pontos), a janela da rodada é validada no servidor, só a primeira resposta de cada jogador vale, e o ms do reflexo é conferido contra o horário real de chegada. No reveal, o telão pontua a partir dessas respostas validadas. Se a função ficar fora do ar no meio do show, o app cai sozinho no fluxo local e o show não para.
+
 ## Perguntas geradas por IA (opcional)
 
 O botão "gerar com IA" da tela de montagem chama um endpoint SEU (proxy), configurado em `AI_PROXY_URL` no `config.js`. A API key do provedor de IA fica no servidor do proxy, nunca no client. Se o endpoint falhar ou demorar mais de 15 segundos, o app segue com o banco local sem quebrar o fluxo.

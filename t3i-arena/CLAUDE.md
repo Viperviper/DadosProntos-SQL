@@ -63,7 +63,11 @@ Os 10 itens acima estão concluídos (itens 2 e 8 com as ressalvas anotadas: Edg
 
 Passe de polimento pós-backlog: época de tentativa `att` no protocolo (repetir rodada libera os celulares de novo), tela de contagem do celular prioriza o aviso de dobro, QR do lobby entra direto com `?sala=CODE&lang=XX`, rodada encerra 1,5s depois de todo mundo responder (exceto reflexo) e "encerrar etapa" também destrava o show pausado.
 
-Próximas frentes sugeridas: Edge Function autoritativa de pontuação, manifest dinâmico por marca, relatório PDF gerado sem diálogo de impressão, teste de campo com 2+ dispositivos reais e Supabase real.
+Rumo ao 10 (implementado):
+- **Pontuação em funções puras** (`Scoring`): toda a matemática de pontos num único lugar, exposta em `window.__arena` pra teste; 34 asserções de unidade em `tests/smoke-unit.js`. Mudou regra de pontos? Muda no `Scoring` e atualiza o teste.
+- **Pontuação autoritativa opcional** (`SCORE_URL` no config + `supabase-functions/arena-score/`): Edge Function completa (index.ts + schema.sql) que registra sala (token só do telão), registra rodadas, valida e carimba respostas com o relógio do servidor (janela da rodada, primeira resposta vale, piso físico do ms no reflexo) e devolve os resultados pro host no reveal. Cliente: `ScoreApi` com fallback total pro fluxo local se a função cair; o reveal vira assíncrono com guarda `_revealing`. Fluxo coberto por `tests/smoke-score.js` contra um mock fiel do contrato. **Falta só o deploy** (`supabase functions deploy arena-score --no-verify-jwt`) e o teste com a função real.
+
+Próximas frentes: teste de mesa com Supabase real e 2+ celulares (roteiro no README), evento piloto, manifest dinâmico por marca, PDF sem diálogo de impressão.
 
 ## Como rodar
 

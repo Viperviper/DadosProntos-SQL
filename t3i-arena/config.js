@@ -37,6 +37,12 @@ window.ARENA_CONFIG = {
      Exemplo de Edge Function no README.                            */
   AI_PROXY_URL: "",
 
+  /* ---- Pontuação autoritativa (opcional, recomendado com prêmio de valor) ----
+     URL da Edge Function arena-score (pasta supabase-functions/).
+     Com ela, as respostas são validadas e carimbadas pelo relógio do
+     servidor: client forjado não compra pontos. Vazio = pontuação local. */
+  SCORE_URL: "",
+
   /* ---- Locutor (síntese de voz pt-BR) ---- */
   VOICE_ENABLED: true,
 
