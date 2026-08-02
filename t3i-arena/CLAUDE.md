@@ -22,7 +22,8 @@ Padrão T3i de 4 arquivos de app, vanilla JS, zero build step (arquivos de plata
 ## Protocolo de sincronização
 
 - Canal: `arena-{CODE}` (Supabase Realtime broadcast + presence). Host é **autoritativo**: só ele calcula pontuação e transições.
-- Host → todos: `{type:'state', st:{phase, ri, total, roundType, q, endsAt, goAt, hostNow, brand, reveal}}` a cada transição, ao receber `hello` e num heartbeat a cada ~5s (`T_HEARTBEAT` no config; roda no `tickLoop`, inclusive pausado). O player ignora re-render de heartbeat repetido (assinatura `phase|ri|reveal.type`) e os bots reagem uma vez por `phase:ri`.
+- Host → todos: `{type:'state', st:{phase, ri, att, total, roundType, q, double, endsAt, goAt, hostNow, brand, reveal}}` a cada transição, ao receber `hello` e num heartbeat a cada ~5s (`T_HEARTBEAT` no config; roda no `tickLoop`, inclusive pausado). O player ignora re-render de heartbeat repetido (assinatura `phase|ri|att|reveal.type`) e os bots reagem uma vez por `phase:ri`. `att` é a época da tentativa: "repetir rodada" incrementa e faz os celulares liberarem a resposta de novo na mesma `ri`.
+- Ritmo: quando todos os jogadores conhecidos respondem, o host encurta a rodada pra acabar em 1,5s (exceto reflexo, que tem janela própria). O QR do lobby aponta pra `?sala=CODE&lang=XX`, entrando direto na tela de cadastro.
 - Reentrada: o player persiste `{pid, name, avatar}` em `sessionStorage` por sala (`Session`, chave `t3i-arena-sess-{CODE}`). Rejoin ou recarga reutiliza o pid, então a pontuação continua no host (scores são por pid) e o lead não é duplicado. Na reconexão o player reenvia `join` + `hello`.
 - Player → host: `{type:'join'|'hello'|'answer'|'rx', ...}`. Resposta: `answer.a = {c, at}` (quiz/poll/rate) ou `{ms|early, at}` (reflexo).
 - Fases: `lobby → count → play → reveal → (próxima rodada | podium)`. Roteiro: perguntas quiz, reflexo no meio, votações, avaliação (`rate`) por último.
@@ -41,7 +42,7 @@ Padrão T3i de 4 arquivos de app, vanilla JS, zero build step (arquivos de plata
 - Textos de interface em pt-BR; nunca travessão em texto de cliente.
 - Sons apenas sintetizados (WebAudio); efeitos em canvas; nada de assets binários.
 - Mobile-first no fluxo do player; telão pensado pra 1080p+.
-- Testar sempre nos dois modos: demo (bots) e produção (2+ dispositivos reais).
+- Testar sempre nos dois modos: demo (bots) e produção (2+ dispositivos reais). Suíte automatizada em `tests/` (`./tests/run.sh`, Playwright + Chromium headless): rodar completa antes de dar qualquer item por pronto.
 
 ## Backlog priorizado (continuar daqui)
 
@@ -58,7 +59,11 @@ Padrão T3i de 4 arquivos de app, vanilla JS, zero build step (arquivos de plata
 
 ## Estado: backlog original 100% entregue
 
-Os 10 itens acima estão concluídos (itens 2 e 8 com as ressalvas anotadas: Edge Function de pontuação e carga real de 200+ conexões dependem de infraestrutura/evento). Testes: suíte de smoke em Playwright (Chromium headless) cobrindo demo (show completo com bots, incluindo todos os modos de rodada), produção (stub do Supabase: reconexão, pid persistido), operador, histórico, IA, telão, carga com 200 bots, i18n e PWA. Próximas frentes sugeridas: Edge Function autoritativa de pontuação, manifest dinâmico por marca, relatório PDF gerado sem diálogo de impressão, teste de campo com 2+ dispositivos reais e Supabase real.
+Os 10 itens acima estão concluídos (itens 2 e 8 com as ressalvas anotadas: Edge Function de pontuação e carga real de 200+ conexões dependem de infraestrutura/evento). Testes: suíte de smoke versionada em `tests/` (Playwright + Chromium headless) cobrindo demo (show completo com bots, incluindo todos os modos de rodada), produção (stub do Supabase: reconexão, pid persistido), operador (incluindo pausa e repetição com época `att`), histórico, IA, telão, carga com 200 bots, i18n e PWA.
+
+Passe de polimento pós-backlog: época de tentativa `att` no protocolo (repetir rodada libera os celulares de novo), tela de contagem do celular prioriza o aviso de dobro, QR do lobby entra direto com `?sala=CODE&lang=XX`, rodada encerra 1,5s depois de todo mundo responder (exceto reflexo) e "encerrar etapa" também destrava o show pausado.
+
+Próximas frentes sugeridas: Edge Function autoritativa de pontuação, manifest dinâmico por marca, relatório PDF gerado sem diálogo de impressão, teste de campo com 2+ dispositivos reais e Supabase real.
 
 ## Como rodar
 
