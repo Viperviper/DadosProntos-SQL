@@ -555,6 +555,69 @@ const ORDER_BANK = () => [
   { p: "Monte a jornada perfeita do público no evento:", items: ["Ver de longe e se aproximar", "Entrar na experiência", "Participar e pontuar", "Postar e comentar depois"] },
 ];
 const BET_AMOUNTS = [0, 100, 300, 500];
+
+/* ---------------- pontuação (funções puras, cobertas por teste de unidade) ----------------
+   Toda a matemática de pontos vive aqui, sem estado: o goReveal do Host e a
+   Edge Function usam as mesmas regras. Mudou regra de pontos? Muda AQUI. */
+const Scoring = {
+  /* fração de velocidade: 1 respondeu na hora, 0 respondeu no fim do tempo */
+  speed(remainingMs, totalMs) { return clamp(remainingMs / totalMs, 0, 1); },
+  /* quiz e V ou Mito: base 500 + até 500 de velocidade + streak (n>=2 vale n*120),
+     tudo multiplicado no valendo dobro; a aposta entra por fora do dobro */
+  quizGain(speed, streak, mult, bet) {
+    return (500 + Math.round(500 * speed) + (streak >= 2 ? streak * 120 : 0)) * (mult || 1) + (bet || 0);
+  },
+  betLoss(score, bet) { return Math.max(0, score - (bet || 0)); },
+  reflexGain(ms) { return Math.max(100, 1100 - ms); },
+  earlyPenalty(score) { return Math.max(0, score - 100); },
+  orderHits(perm) { let h = 0; for (let i = 0; i < perm.length; i++) if (perm[i] === i) h++; return h; },
+  orderGain(hits, total) { return hits * 250 + (hits === total ? 300 : 0); },
+  pollGain() { return 100; },
+  rateGain() { return 50; },
+  betAmount(c) { return BET_AMOUNTS[c] || 0; },
+};
+
+/* ---------------- pontuação autoritativa (Edge Function opcional) ----------------
+   Com SCORE_URL configurado, as respostas também vão pra Edge Function, que
+   carimba o horário com o relógio DO SERVIDOR e valida a janela da rodada.
+   No reveal o host usa essas respostas; o canal vira só transporte de estado.
+   Sem SCORE_URL (ou com a função fora do ar) tudo cai no fluxo atual. */
+const ScoreApi = {
+  token: "",
+  enabled() { return !!CFG.SCORE_URL; },
+  async call(body, timeoutMs) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), timeoutMs || 4000);
+    try {
+      const res = await fetch(CFG.SCORE_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (e) { return null; } finally { clearTimeout(t); }
+  },
+  async create(room) {
+    const r = await this.call({ op: "create", room });
+    this.token = (r && r.token) || "";
+    if (!this.token) console.warn("ScoreApi: create falhou, seguindo com pontuação local");
+    return !!this.token;
+  },
+  round(info) {
+    if (!this.token) return;
+    this.call({ op: "round", token: this.token, ...info });
+  },
+  answer(room, ri, att, pid, a) {
+    this.call({ op: "answer", room, ri, att, pid, a }, 6000);
+  },
+  async results(room, ri, att) {
+    if (!this.token) return null;
+    const r = await this.call({ op: "results", token: this.token, room, ri, att }, 2500);
+    return r && r.answers ? r.answers : null;
+  },
+};
 /* ---------------- geração de perguntas por IA (via proxy, com fallback) ---------------- */
 async function aiQuestions(marca, tema, n) {
   /* o endpoint é um proxy do cliente: a API key mora no servidor dele,
@@ -1046,6 +1109,7 @@ const Host = {
       this.op.onmessage = (ev) => this.onOpMsg(ev.data);
     } catch (e) { this.op = null; }
     if (!HAS_SUPA) this.bots = spawnBots(this.code, CFG.DEMO_BOTS || 6);
+    if (ScoreApi.enabled()) ScoreApi.create(this.code);
     /* escala: emojis chegam agregados numa fila e caem no telão em lotes,
        senão 200 celulares reagindo ao mesmo tempo travam o render */
     this._rxQueue = {};
@@ -1241,7 +1305,7 @@ const Host = {
     /* heartbeat: reenvia o estado periodicamente pra sincronizar quem entrou
        atrasado ou reconectou; roda mesmo com o show pausado */
     if (now - (this._lastPush || 0) >= T.HEARTBEAT) this.pushState();
-    if (this.paused) return;
+    if (this.paused || this._revealing) return;
     if (this.phase === "count" && now >= this.endsAt) this.startPlay();
     else if (this.phase === "play" && now >= this.endsAt) this.goReveal();
     else if (this.phase === "reveal" && now >= this.endsAt) {
@@ -1288,6 +1352,12 @@ const Host = {
       this.endsAt = Date.now() + this.playDur(r);
       if (r.q && r.type !== "order") speak(r.q.p, 1.12);
     }
+    if (ScoreApi.enabled()) {
+      ScoreApi.round({
+        room: this.code, ri: this.ri, att: this.att || 0, type: r.type,
+        nOpts: r.q && r.q.o ? r.q.o.length : 4, endsAt: this.endsAt, goAt: this.goAt || 0,
+      });
+    }
     SFX.qStart();
     this.pushState(); this.render();
     if (r.type === "reflex") {
@@ -1297,9 +1367,26 @@ const Host = {
       }, Math.max(0, this.goAt - Date.now()));
     }
   },
-  goReveal() {
+  async goReveal() {
     const r = this.roteiro[this.ri];
-    const ans = this.answers[this.ri] || {};
+    let ans = this.answers[this.ri] || {};
+    /* pontuação autoritativa: usa as respostas validadas pelo servidor;
+       se a função estiver fora do ar, cai nas respostas do canal */
+    if (ScoreApi.enabled() && ScoreApi.token) {
+      this._revealing = true;
+      try {
+        const remote = await ScoreApi.results(this.code, this.ri, this.att || 0);
+        if (remote) {
+          ans = {};
+          for (const [pid, a] of Object.entries(remote)) {
+            const va = this.validateAnswer(r, a);
+            if (va) ans[pid] = { ...va, at: typeof a.at === "number" ? a.at : va.at };
+          }
+        }
+      } finally { this._revealing = false; }
+      /* operador repetiu/pulou/encerrou a sala durante o fetch: aborta */
+      if (this.phase !== "play" || !this.tr) return;
+    }
     const stat = { type: r.type, p: r.q ? r.q.p : null };
     let rv = { type: r.type };
 
@@ -1313,20 +1400,19 @@ const Host = {
         if (a.c >= 0 && a.c < nOpts) { dist[a.c]++; sumResp += clamp(T.QUESTION - (this.endsAt - a.at), 0, T.QUESTION); nResp++; }
         const bet = bets[pid] || 0;
         if (a.c === r.q.c) {
-          const speed = clamp((this.endsAt - a.at) / T.QUESTION, 0, 1);
           this.streaks[pid] = (this.streaks[pid] || 0) + 1;
           const stk = this.streaks[pid];
-          this.scores[pid] = (this.scores[pid] || 0) + (500 + Math.round(500 * speed) + (stk >= 2 ? stk * 120 : 0)) * mult + bet;
+          this.scores[pid] = (this.scores[pid] || 0) + Scoring.quizGain(Scoring.speed(this.endsAt - a.at, T.QUESTION), stk, mult, bet);
           if (stk >= 2 && (!hot || stk > hot.stk)) hot = { pid, stk };
         } else {
           this.streaks[pid] = 0;
-          if (bet) this.scores[pid] = Math.max(0, (this.scores[pid] || 0) - bet);
+          if (bet) this.scores[pid] = Scoring.betLoss(this.scores[pid] || 0, bet);
         }
         delete bets[pid];
       }
       /* apostou e não respondeu: a aposta cai do mesmo jeito */
       if (this.bets) {
-        for (const [pid, bet] of Object.entries(bets)) if (bet) this.scores[pid] = Math.max(0, (this.scores[pid] || 0) - bet);
+        for (const [pid, bet] of Object.entries(bets)) if (bet) this.scores[pid] = Scoring.betLoss(this.scores[pid] || 0, bet);
         this.bets = null;
       }
       const tot = dist.reduce((a, b) => a + b, 0);
@@ -1336,7 +1422,7 @@ const Host = {
     }
     if (r.type === "bet") {
       this.bets = {};
-      for (const [pid, a] of Object.entries(ans)) this.bets[pid] = BET_AMOUNTS[a.c] || 0;
+      for (const [pid, a] of Object.entries(ans)) this.bets[pid] = Scoring.betAmount(a.c);
       const nB = Object.values(this.bets).filter((v) => v > 0).length;
       const total = Object.values(this.bets).reduce((a, b) => a + b, 0);
       rv = { ...rv, nB, total };
@@ -1347,10 +1433,9 @@ const Host = {
       for (const [pid, a] of Object.entries(ans)) {
         if (!a.perm) continue;
         n++;
-        let hits = 0;
-        for (let i = 0; i < 4; i++) if (a.perm[i] === i) hits++;
+        const hits = Scoring.orderHits(a.perm);
         if (hits === 4) perfect++;
-        this.scores[pid] = (this.scores[pid] || 0) + hits * 250 + (hits === 4 ? 300 : 0);
+        this.scores[pid] = (this.scores[pid] || 0) + Scoring.orderGain(hits, 4);
       }
       rv = { ...rv, items: r.q.items, perfect, n };
       Object.assign(stat, { perfect, n });
@@ -1358,10 +1443,10 @@ const Host = {
     if (r.type === "reflex") {
       const times = [];
       for (const [pid, a] of Object.entries(ans)) {
-        if (a.early) { this.scores[pid] = Math.max(0, (this.scores[pid] || 0) - 100); continue; }
+        if (a.early) { this.scores[pid] = Scoring.earlyPenalty(this.scores[pid] || 0); continue; }
         if (typeof a.ms === "number") {
           times.push({ pid, ms: a.ms, ...this.names[pid] });
-          this.scores[pid] = (this.scores[pid] || 0) + Math.max(100, 1100 - a.ms);
+          this.scores[pid] = (this.scores[pid] || 0) + Scoring.reflexGain(a.ms);
         }
       }
       times.sort((a, b) => a.ms - b.ms);
@@ -1371,7 +1456,7 @@ const Host = {
     if (r.type === "poll") {
       const dist = [0, 0, 0, 0];
       for (const a of Object.values(ans)) if (a.c >= 0 && a.c < 4) dist[a.c]++;
-      for (const pid of Object.keys(ans)) this.scores[pid] = (this.scores[pid] || 0) + 100;
+      for (const pid of Object.keys(ans)) this.scores[pid] = (this.scores[pid] || 0) + Scoring.pollGain();
       const tot = Math.max(1, dist.reduce((a, b) => a + b, 0));
       rv = { ...rv, dist };
       Object.assign(stat, { dist, opcoes: r.q.o, pct: dist.map((n) => Math.round((n / tot) * 100)) });
@@ -1380,7 +1465,7 @@ const Host = {
       let sum = 0, n = 0;
       for (const [pid, a] of Object.entries(ans)) {
         if (a.c >= 1 && a.c <= 5) { sum += a.c; n++; }
-        this.scores[pid] = (this.scores[pid] || 0) + 50;
+        this.scores[pid] = (this.scores[pid] || 0) + Scoring.rateGain();
       }
       const avg = n ? Math.round((sum / n) * 10) / 10 : 0;
       rv = { ...rv, avg, n };
@@ -1970,6 +2055,7 @@ const Player = {
 
   answer(payload) {
     this.tr.send({ type: "answer", pid: this.pid, ri: this.st.ri, a: payload });
+    if (ScoreApi.enabled()) ScoreApi.answer(this.code, this.st.ri, this.st.att || 0, this.pid, payload);
     this.answers[this.st.ri] = payload;
   },
   sendRx(emoji) {
@@ -2285,6 +2371,8 @@ const Router = {
 };
 
 (function boot() {
+  /* superfície de teste: as funções puras de pontuação ficam inspecionáveis */
+  window.__arena = { Scoring };
   try { window.speechSynthesis.getVoices(); } catch (e) {}
   /* PWA: o público adiciona na tela inicial; shell abre mesmo com rede ruim */
   if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
